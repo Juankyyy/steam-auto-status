@@ -167,10 +167,7 @@ fn show_notification(app: &AppHandle, title: &str, body: &str) {
     let identifier = app.config().identifier.clone();
     let _ = tauri::async_runtime::spawn_blocking(move || {
         let mut notification = notify_rust::Notification::new();
-        notification
-            .summary(&title)
-            .body(&body)
-            .app_id(&identifier);
+        notification.summary(&title).body(&body).app_id(&identifier);
         if let Err(error) = notification.show() {
             shell_log(&app, format!("Could not show the notification: {error}"));
         }
@@ -198,19 +195,22 @@ fn register_notification_identity(app: &AppHandle) {
 
     // Process-level identity (taskbar grouping). Best effort: the toast path passes the
     // AUMID explicitly and does not depend on this call.
-    let wide: Vec<u16> = identifier.encode_utf16().chain(std::iter::once(0)).collect();
+    let wide: Vec<u16> = identifier
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
     let hr = unsafe {
         windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(wide.as_ptr())
     };
     if hr < 0 {
-        shell_log(app, format!("Could not set the process AppUserModelID (0x{hr:08X})"));
+        shell_log(
+            app,
+            format!("Could not set the process AppUserModelID (0x{hr:08X})"),
+        );
     }
 
     let register = || -> Result<(), String> {
-        let dir = app
-            .path()
-            .app_local_data_dir()
-            .map_err(|e| e.to_string())?;
+        let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let icon_path = dir.join("notification-icon.png");
         std::fs::write(&icon_path, include_bytes!("../icons/128x128.png"))

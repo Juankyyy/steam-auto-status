@@ -56,7 +56,8 @@ status. No second session, no credentials, and nothing to remember before work o
 - **Manual control**: Choose **Set me online** or **Set me invisible** below the main status
   card. The choice survives app restarts; it expires at the next schedule flip to the
   opposite state (the card shows when, with a countdown) or when you select the floating
-  **Return to schedule** button. The dashboard transitions back to the schedule display
+  **Return to schedule** button. If automation is paused when the choice expires, it stays
+  paused until you resume it. The dashboard transitions back to the schedule display
   once the app confirms the change, smoothly resizing as the button appears or disappears.
 - **Countdown your way**: choose whether the dashboard countdown shows hours, hours and
   minutes, or hours, minutes and seconds (default), in **Settings › Appearance**.
@@ -70,7 +71,8 @@ status. No second session, no credentials, and nothing to remember before work o
   WebView2 processes exist only while the window is open, and closing the window releases
   them (minimizing pauses them).
 - **Tray-first, panel when you want it**: One-click overrides from the tray menu ("Online for
-  30 min", "Invisible now", pause/resume) and optional Windows notifications on each change.
+  30 min", "Invisible now", pause/resume) and optional Windows notifications for presence
+  changes. The dashboard's manual controls and their retries are silent.
   Open the panel when you want to edit the schedule; it opens at 1013×691 logical pixels
   by default and can be resized. The tray icon doubles as a status light: green online,
   grey invisible/closed.

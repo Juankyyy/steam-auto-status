@@ -58,13 +58,34 @@ struct Force {
     until: i64,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum PresenceTarget {
+    Temporary(Persona),
+    Manual(Persona),
+    Scheduled(Persona),
+}
+
+impl PresenceTarget {
+    fn persona(self) -> Persona {
+        match self {
+            Self::Temporary(persona) | Self::Manual(persona) | Self::Scheduled(persona) => persona,
+        }
+    }
+}
+
+struct PresenceFailure {
+    message: String,
+    // A retry is silent only while the same source still requests the same persona.
+    silent_target: Option<PresenceTarget>,
+}
+
 struct Inner {
     config: Config,
     steam_running: bool,
     steam_starting: bool,
     applied_persona: Option<Persona>,
     last_applied_at: Option<i64>,
-    last_apply_error: Option<String>,
+    last_apply_failure: Option<PresenceFailure>,
     presence_dispatch: steam::PresenceDispatch,
     force: Option<Force>,
     /// Last desired state we warned about while Steam was closed (avoids log/notify spam).
@@ -82,13 +103,42 @@ impl Inner {
             steam_starting: false,
             applied_persona: None,
             last_applied_at: None,
-            last_apply_error: None,
+            last_apply_failure: None,
             presence_dispatch: steam::PresenceDispatch::default(),
             force: None,
             last_missing_persona: None,
             steam_start_attempt: 0,
             steam_start_generation: 0,
         }
+    }
+
+    fn should_notify_for(&self, target: PresenceTarget) -> bool {
+        self.last_apply_failure
+            .as_ref()
+            .and_then(|failure| failure.silent_target)
+            != Some(target)
+    }
+
+    fn target_for_apply(
+        &mut self,
+        now: DateTime<Local>,
+        ignore_pause: bool,
+    ) -> Option<PresenceTarget> {
+        let target = presence_target(self, now, ignore_pause);
+        if let Some(failure) = &mut self.last_apply_failure {
+            // Once superseded or paused, the old request is no longer being retried.
+            if failure.silent_target != target {
+                failure.silent_target = None;
+            }
+        }
+        target
+    }
+
+    fn record_apply_failure(&mut self, message: String, target: PresenceTarget, notify: bool) {
+        self.last_apply_failure = Some(PresenceFailure {
+            message,
+            silent_target: (!notify).then_some(target),
+        });
     }
 }
 
@@ -214,7 +264,9 @@ impl Core {
             schedule::next_transition(now, &inner.config)
         };
         let in_window = schedule::in_window_at(now, &inner.config);
-        let desired = target_persona(inner, now, true).unwrap_or(Persona::Invisible);
+        let desired = presence_target(inner, now, true)
+            .map(PresenceTarget::persona)
+            .unwrap_or(Persona::Invisible);
         let persona = inner.applied_persona;
         let language = inner.config.language.as_str();
 
@@ -263,8 +315,8 @@ impl Core {
             "paused": inner.config.paused,
             "forced": forced,
             "lastAppliedAt": inner.last_applied_at,
-            "lastApplyError": inner.last_apply_error,
-            "presenceDispatchStalled": inner.last_apply_error.is_some() && inner.presence_dispatch.is_stalled(),
+            "lastApplyError": inner.last_apply_failure.as_ref().map(|failure| &failure.message),
+            "presenceDispatchStalled": inner.last_apply_failure.is_some() && inner.presence_dispatch.is_stalled(),
             "legacyDataPresent": self.legacy_present(),
             "nextTransition": next.map(|(at, to)| json!({ "at": at, "to": to })),
             "config": &inner.config,
@@ -295,10 +347,13 @@ impl Core {
         ignore_pause: bool,
         notify: bool,
     ) {
-        let Some(wanted) = target_persona(inner, Local::now(), ignore_pause) else {
+        let Some(target) = inner.target_for_apply(Local::now(), ignore_pause) else {
             return;
         };
-        if !force_apply && inner.applied_persona == Some(wanted) && inner.last_apply_error.is_none()
+        let wanted = target.persona();
+        if !force_apply
+            && inner.applied_persona == Some(wanted)
+            && inner.last_apply_failure.is_none()
         {
             return;
         }
@@ -313,7 +368,8 @@ impl Core {
             inner.steam_starting = false;
             inner.applied_persona = None;
             inner.last_applied_at = None;
-            inner.last_apply_error = None;
+            let notify = notify && inner.should_notify_for(target);
+            inner.last_apply_failure = None;
             if inner.last_missing_persona != Some(wanted) {
                 // A silent (manual) apply must neither toast nor consume the dedup slot:
                 // the next automatic evaluation still warns once about the missing client.
@@ -340,15 +396,16 @@ impl Core {
 
         // The clock can cross a schedule boundary or temporary override expiry during
         // the process check. Re-evaluate before sending while still holding the lock.
-        let Some(latest_wanted) = target_persona(inner, Local::now(), ignore_pause) else {
+        let Some(latest_target) = inner.target_for_apply(Local::now(), ignore_pause) else {
             self.push_state(inner);
             return;
         };
-        if latest_wanted != wanted {
+        if latest_target != target {
             self.apply_persona_locked(inner, force_apply, ignore_pause, notify);
             return;
         }
 
+        let notify = notify && inner.should_notify_for(target);
         if !inner.steam_running {
             inner.steam_running = true;
             self.log("Steam client is running");
@@ -358,7 +415,7 @@ impl Core {
             Ok(()) => {
                 inner.applied_persona = Some(wanted);
                 inner.last_applied_at = Some(now_ms());
-                inner.last_apply_error = None;
+                inner.last_apply_failure = None;
                 inner.last_missing_persona = None;
                 self.log(&format!(
                     "Presence → {} (local Steam client)",
@@ -386,10 +443,17 @@ impl Core {
             }
             Err(error) => {
                 // An earlier timed-out command may still reach Steam. Retry even if the
-                // latest target matches the last presence we successfully sent.
-                if inner.last_apply_error.as_deref() != Some(&error) {
+                // latest target matches the last presence we successfully sent. Update
+                // the retry policy even when the error message has not changed.
+                let changed = inner
+                    .last_apply_failure
+                    .as_ref()
+                    .is_none_or(|failure| failure.message != error);
+                if changed {
                     self.log(&format!("Could not send the presence command: {error}"));
-                    inner.last_apply_error = Some(error);
+                }
+                inner.record_apply_failure(error, target, notify);
+                if changed {
                     self.push_state(inner);
                 }
             }
@@ -416,7 +480,7 @@ impl Core {
             inner.steam_starting = true;
             inner.steam_start_attempt = 0;
             inner.last_missing_persona = None;
-            inner.last_apply_error = None;
+            inner.last_apply_failure = None;
             self.log("Steam client started");
             self.push_state(&inner);
             drop(inner);
@@ -428,7 +492,7 @@ impl Core {
             inner.steam_start_generation += 1;
             inner.applied_persona = None;
             inner.last_applied_at = None;
-            inner.last_apply_error = None;
+            inner.last_apply_failure = None;
             inner.last_missing_persona = None;
             self.log("Steam client closed");
             self.push_state(&inner);
@@ -501,7 +565,7 @@ impl Core {
                     if let Err(error) = config::save(&self.data_dir, &inner.config) {
                         self.log(&format!("Could not save config.json: {error}"));
                     }
-                    self.log("Manual presence expired; following the schedule");
+                    self.log("Manual presence expired");
                 }
             }
         }
@@ -771,20 +835,25 @@ fn manual_expiry(now: DateTime<Local>, config: &Config, manual: Persona) -> Opti
     schedule::next_transition(after_first, config).map(|(at, _)| at)
 }
 
-fn target_persona(inner: &Inner, now: DateTime<Local>, ignore_pause: bool) -> Option<Persona> {
+fn presence_target(
+    inner: &Inner,
+    now: DateTime<Local>,
+    ignore_pause: bool,
+) -> Option<PresenceTarget> {
     let now_ms = now.timestamp_millis();
     inner
         .force
         .filter(|force| now_ms < force.until)
-        .map(|force| force.persona)
-        .or_else(|| active_manual_persona(&inner.config, now_ms))
+        .map(|force| PresenceTarget::Temporary(force.persona))
+        .or_else(|| active_manual_persona(&inner.config, now_ms).map(PresenceTarget::Manual))
         .or_else(|| {
             (ignore_pause || !inner.config.paused).then(|| {
-                if schedule::in_window_at(now, &inner.config) {
+                let persona = if schedule::in_window_at(now, &inner.config) {
                     Persona::Online
                 } else {
                     Persona::Invisible
-                }
+                };
+                PresenceTarget::Scheduled(persona)
             })
         })
 }
@@ -838,11 +907,58 @@ mod tests {
             persona: Persona::Invisible,
             until: now.timestamp_millis() + 1,
         });
-        assert_eq!(target_persona(&inner, now, false), Some(Persona::Invisible));
+        assert_eq!(
+            presence_target(&inner, now, false),
+            Some(PresenceTarget::Temporary(Persona::Invisible))
+        );
         let later = now + chrono::Duration::milliseconds(1);
-        assert_eq!(target_persona(&inner, later, false), Some(Persona::Online));
+        assert_eq!(
+            presence_target(&inner, later, false),
+            Some(PresenceTarget::Manual(Persona::Online))
+        );
         inner.config.manual_persona = None;
-        assert_eq!(target_persona(&inner, later, false), None);
+        assert_eq!(presence_target(&inner, later, false), None);
+    }
+
+    #[test]
+    fn silent_retry_does_not_suppress_notifications_for_a_new_target() {
+        let mut inner = Inner::new(Config::default());
+        let manual = PresenceTarget::Manual(Persona::Online);
+        let scheduled = PresenceTarget::Scheduled(Persona::Online);
+        let next_transition = PresenceTarget::Scheduled(Persona::Invisible);
+        let error = "Failed to send the presence command";
+
+        inner.record_apply_failure(error.into(), manual, false);
+        assert!(!inner.should_notify_for(manual));
+        assert!(inner.should_notify_for(scheduled));
+
+        // An explicit return to the schedule is silent too, even if the error repeats.
+        inner.record_apply_failure(error.into(), scheduled, false);
+        assert!(!inner.should_notify_for(scheduled));
+        assert!(inner.should_notify_for(next_transition));
+        inner.record_apply_failure(error.into(), next_transition, true);
+        assert!(inner.should_notify_for(next_transition));
+    }
+
+    #[test]
+    fn pausing_ends_a_silent_schedule_retry_without_clearing_the_error() {
+        let now = local_at(2026, 12, 7, 12, 0);
+        let mut inner = Inner::new(weekday_config());
+        let scheduled = inner.target_for_apply(now, false).unwrap();
+        inner.record_apply_failure(
+            "Failed to send the presence command".into(),
+            scheduled,
+            false,
+        );
+        assert!(!inner.should_notify_for(scheduled));
+
+        inner.config.paused = true;
+        assert_eq!(inner.target_for_apply(now, false), None);
+        assert!(inner.last_apply_failure.is_some());
+
+        inner.config.paused = false;
+        assert_eq!(inner.target_for_apply(now, false), Some(scheduled));
+        assert!(inner.should_notify_for(scheduled));
     }
 
     #[test]
@@ -891,7 +1007,11 @@ mod tests {
             ..Config::default()
         };
         assert_eq!(
-            manual_expiry(local_at(2026, 12, 7, 12, 0), &always_online, Persona::Invisible),
+            manual_expiry(
+                local_at(2026, 12, 7, 12, 0),
+                &always_online,
+                Persona::Invisible
+            ),
             None
         );
     }
@@ -917,9 +1037,17 @@ mod tests {
             Some(Persona::Online)
         );
         // Monday noon is outside the window: the expired hold falls back to the schedule.
-        assert_eq!(target_persona(&inner, now, false), Some(Persona::Invisible));
+        assert_eq!(
+            presence_target(&inner, now, false),
+            Some(PresenceTarget::Scheduled(Persona::Invisible))
+        );
+        inner.config.paused = true;
+        assert_eq!(presence_target(&inner, now, false), None);
         inner.config.manual_expires_at = Some(now.timestamp_millis() + 1);
-        assert_eq!(target_persona(&inner, now, false), Some(Persona::Online));
+        assert_eq!(
+            presence_target(&inner, now, false),
+            Some(PresenceTarget::Manual(Persona::Online))
+        );
     }
 }
 

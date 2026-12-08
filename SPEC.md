@@ -117,7 +117,8 @@ stdin/stdout.
     tras reiniciar. Caduca en la primera transición del horario que llevaría al estado
     contrario (una transición de acuerdo no la cancela); si el horario no tiene tal
     transición, se mantiene hasta que el usuario vuelva. Editar los horarios recalcula
-    la caducidad. «Volver al horario» elimina la elección manual y reactiva el horario.
+     la caducidad. Si está pausado al caducar, el horario sigue en pausa. «Volver al
+     horario» elimina la elección manual y reactiva el horario.
 7. Log con marca de hora en `logs/status.log`; rotación si crece demasiado.
 8. **Limpieza de restos antiguos:** si existen `auth.json`, `profile.json` o `steam-data/`,
    el estado expone `legacyDataPresent`. El comando `deleteLegacyData` (solo con confirmación
@@ -206,7 +207,8 @@ mantiene la ventana de lunes a viernes y añade el fin de semana sin tocar el pr
 - **Autostart** (`tauri-plugin-autostart`): registro Run con `--hidden`.
 - **Notificaciones** (`tauri-plugin-notification`): toast al cambiar de estado (toggle),
   salvo cuando el cambio viene del control manual (`setManualPresence`, incluido
-  «Volver al horario»), que se aplica en silencio.
+  «Volver al horario»), que se aplica en silencio. Sus reintentos también son silenciosos
+  mientras se siga intentando el mismo estado desde el mismo modo.
   En Windows el shell registra al arrancar su AppUserModelID en
   `HKCU\Software\Classes\AppUserModelId\<identifier>` (DisplayName/icono, icono incrustado
   en `app_local_data_dir`) y envía el toast con `notify-rust` pasando ese AUMID: el plugin
@@ -551,7 +553,8 @@ con Invisible. Paleta: `#132337` (fondo), `#64C4FD`, `#4DD4A0`, `#6C819E`.
    conserva y pulsar «Volver al horario» para recuperar la cuenta atrás. Con una franja
    que cambie pronto, elegir el estado contrario al horario, comprobar que la tarjeta
    muestra «Manual hasta las …» con su cuenta atrás y que, al llegar esa transición,
-   vuelve a Automático y manda el horario. Si otra sesión
+   vuelve a Automático y manda el horario. Repetir con la automatización pausada:
+   al caducar se mantiene la pausa y no se envía el horario. Si otra sesión
    está Online, ciérrala para aislar la prueba.
 3. Cerrar Steam y comprobar que el panel pasa a «Steam cerrado» y que no se envía nada.
    Volver a abrirlo: tras unos segundos debe aplicar el estado deseado (reintentos a 10/40/90

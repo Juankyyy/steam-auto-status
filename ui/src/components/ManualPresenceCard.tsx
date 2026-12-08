@@ -134,7 +134,9 @@ export function ManualPresenceCard({ state }: { state: AppState | null }) {
           </div>
           {manual && !state?.forced && manualExpiresAt !== null && (
             <p className="mt-2 text-xs text-muted-foreground">
-              {t('manual.holdUntil', { time: formatClockAt(manualExpiresAt, lang) })}
+              {t(state?.paused ? 'manual.holdUntilPaused' : 'manual.holdUntil', {
+                time: formatClockAt(manualExpiresAt, lang),
+              })}
             </p>
           )}
           {error === 'presence' && (

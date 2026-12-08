@@ -154,7 +154,8 @@ pub fn load(data_dir: &Path) -> (Config, Vec<String>) {
         || persisted_background != Some(config.app_background.as_str())
         || persisted_windows != Some(&windows_value)
         || manual_persona.is_some_and(|value| !value.is_null() && config.manual_persona.is_none())
-        || manual_expires.is_some_and(|value| !value.is_null() && config.manual_expires_at.is_none())
+        || manual_expires
+            .is_some_and(|value| !value.is_null() && config.manual_expires_at.is_none())
         || expired_manual
         || legacy_schedule
         || legacy_background.is_some()
