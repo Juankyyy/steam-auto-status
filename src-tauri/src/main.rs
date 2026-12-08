@@ -306,7 +306,7 @@ fn show_window(app: &AppHandle) {
     }
     match WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("Steam Auto Status")
-        .inner_size(920.0, 660.0)
+        .inner_size(1013.0, 691.0)
         .min_inner_size(720.0, 520.0)
         .center()
         .decorations(false)
@@ -333,8 +333,12 @@ fn get_cached_state(core: tauri::State<'_, Arc<Core>>) -> Value {
 
 /// Command bridge kept under its old name; the UI does not change.
 #[tauri::command]
-fn sidecar_command(core: tauri::State<'_, Arc<Core>>, method: String, params: Option<Value>) {
-    core.handle_command(&method, params.unwrap_or_else(|| json!({})));
+fn sidecar_command(
+    core: tauri::State<'_, Arc<Core>>,
+    method: String,
+    params: Option<Value>,
+) -> Result<(), String> {
+    core.handle_command(&method, params.unwrap_or_else(|| json!({})))
 }
 
 #[tauri::command]
@@ -501,10 +505,12 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id().as_ref() {
             "show" => show_window(app),
             "online30" => with_core(app, |core| {
-                core.handle_command("forceState", json!({ "state": "online", "minutes": 30 }));
+                let _ =
+                    core.handle_command("forceState", json!({ "state": "online", "minutes": 30 }));
             }),
             "invisible" => with_core(app, |core| {
-                core.handle_command("forceState", json!({ "state": "invisible", "minutes": 30 }));
+                let _ = core
+                    .handle_command("forceState", json!({ "state": "invisible", "minutes": 30 }));
             }),
             "pause" => with_core(app, |core| {
                 let paused_now = core
@@ -513,7 +519,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
                 let method = if paused_now { "resume" } else { "pause" };
-                core.handle_command(method, json!({}));
+                let _ = core.handle_command(method, json!({}));
             }),
             "autostart" => {
                 let checked = app
@@ -528,7 +534,8 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                 };
                 if result.is_ok() {
                     with_core(app, |core| {
-                        core.handle_command("setConfig", json!({ "startWithWindows": checked }));
+                        let _ = core
+                            .handle_command("setConfig", json!({ "startWithWindows": checked }));
                     });
                 }
             }

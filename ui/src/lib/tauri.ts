@@ -22,6 +22,7 @@ export interface ScheduleWindow {
 export interface Config {
   windows: ScheduleWindow[]
   paused: boolean
+  manualPersona: Persona | null
   startWithWindows: boolean
   notifications: boolean
   devMode: boolean
@@ -43,6 +44,7 @@ export interface AppState {
   forced: { persona: Persona; until: number } | null
   lastAppliedAt: number | null
   lastApplyError: string | null
+  presenceDispatchStalled: boolean
   /** Files from the old login-based version are still in the data folder. */
   legacyDataPresent: boolean
   nextTransition: { at: number; to: Persona } | null

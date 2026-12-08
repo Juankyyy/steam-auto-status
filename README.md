@@ -45,12 +45,15 @@ status. No second session, no credentials, and nothing to remember before work o
   client out and never touches your credentials.
 - **Requires Steam open**: The status can only be applied while the Steam client is running
   and signed in. If it is closed, you are already Offline; the panel shows whether Steam is
-  open, starting or closed, offers to open it, and applies the schedule as soon as the client
-  comes up.
+  open, starting or closed, offers to open it, and applies the selected presence as soon as
+  the client comes up.
 - **Panel at a glance**: The dashboard shows the last status sent with its time and the next
-  change. If a command fails it offers **Reapply now**, and **Settings › Steam client** can
-  resend it whenever you want handy after changing your status by hand (the local command
-  has no reply).
+  change. Each schedule row highlights its start days and labels overnight end times.
+  If a command fails, the dashboard offers **Reapply now**; you can also resend the status
+  from **Settings › Steam client** after changing it by hand.
+- **Manual control**: Choose **Set me online** or **Set me invisible** below the main status
+  card. The choice survives app restarts and holds the schedule until you select
+  the floating **Return to schedule** button.
 - **Countdown your way**: choose whether the dashboard countdown shows hours, hours and
   minutes, or hours, minutes and seconds (default), in **Settings › Appearance**.
 - **Dot-grid app background**: every tab sits on a fixed dot grid whose active dots light up
@@ -64,8 +67,9 @@ status. No second session, no credentials, and nothing to remember before work o
   them (minimizing pauses them).
 - **Tray-first, panel when you want it**: One-click overrides from the tray menu ("Online for
   30 min", "Invisible now", pause/resume) and optional Windows notifications on each change.
-  Open the panel when you want to edit the schedule; the tray icon doubles as a status light:
-  green online, grey invisible/closed.
+  Open the panel when you want to edit the schedule; it opens at 1013×691 logical pixels
+  by default and can be resized. The tray icon doubles as a status light: green online,
+  grey invisible/closed.
 - **Spanish and English**: Switch language at runtime; the panel, tray menu, tooltip and
   notifications follow the same setting. On first run it matches your Windows language.
 - **Local by default**: Settings and logs live in one folder under `Documents` (configurable

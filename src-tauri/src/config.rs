@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::steam::Persona;
+
 /// Valid weekday keys, Sunday first (matches `Date.getDay()` from the old sidecar).
 pub const DAYS: [&str; 7] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
@@ -49,6 +51,7 @@ fn default_window() -> ScheduleWindow {
 pub struct Config {
     pub windows: Vec<ScheduleWindow>,
     pub paused: bool,
+    pub manual_persona: Option<Persona>,
     pub start_with_windows: bool,
     pub notifications: bool,
     pub dev_mode: bool,
@@ -62,6 +65,7 @@ impl Default for Config {
         Self {
             windows: vec![default_window()],
             paused: false,
+            manual_persona: None,
             start_with_windows: false,
             notifications: false,
             dev_mode: false,
@@ -104,7 +108,10 @@ pub fn load(data_dir: &Path) -> (Config, Vec<String>) {
         }
     };
 
-    let config = merge(&Config::default(), &parsed);
+    let mut config = merge(&Config::default(), &parsed);
+    let manual_persona = parsed.get("manualPersona");
+    config.manual_persona =
+        manual_persona.and_then(|value| serde_json::from_value(value.clone()).ok());
     // Persist the detected language on first run (or after an invalid value) so the
     // first-run choice is stable and visible in config.json. Also rewrite configs from the
     // old login version so the obsolete machineName field disappears, and configs that
@@ -127,6 +134,7 @@ pub fn load(data_dir: &Path) -> (Config, Vec<String>) {
         || persisted_precision != Some(config.countdown_precision.as_str())
         || persisted_background != Some(config.app_background.as_str())
         || persisted_windows != Some(&windows_value)
+        || manual_persona.is_some_and(|value| !value.is_null() && config.manual_persona.is_none())
         || legacy_schedule
         || legacy_background.is_some()
         || legacy_spotlight
@@ -143,7 +151,13 @@ pub fn load(data_dir: &Path) -> (Config, Vec<String>) {
 pub fn save(data_dir: &Path, config: &Config) -> Result<(), String> {
     let _ = fs::create_dir_all(data_dir);
     let json = serde_json::to_string_pretty(config).map_err(|e| e.to_string())?;
-    fs::write(config_path(data_dir), json).map_err(|e| e.to_string())
+    let temporary = data_dir.join("config.json.tmp");
+    let result =
+        fs::write(&temporary, json).and_then(|()| fs::rename(&temporary, config_path(data_dir)));
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result.map_err(|e| e.to_string())
 }
 
 /// Merges a partial JSON overlay (IPC `setConfig` params or `config.json`) over a base
@@ -155,6 +169,8 @@ pub fn merge(base: &Config, overlay: &Value) -> Config {
     Config {
         windows: windows_field(base, overlay, &defaults.windows),
         paused: bool_field(base.paused, overlay, "paused"),
+        // Only the explicit manual-presence command can change this from the UI.
+        manual_persona: base.manual_persona,
         start_with_windows: bool_field(base.start_with_windows, overlay, "startWithWindows"),
         notifications: bool_field(base.notifications, overlay, "notifications"),
         dev_mode: bool_field(base.dev_mode, overlay, "devMode"),
@@ -451,6 +467,7 @@ mod tests {
         let (config, warnings) = load(&dir);
         assert!(warnings.is_empty());
         assert!(config.paused);
+        assert_eq!(config.manual_persona, None);
         assert_eq!(
             config.windows,
             vec![ScheduleWindow::new(&["sat", "sun"], "10:00", "23:00")]
@@ -462,6 +479,17 @@ mod tests {
         assert_eq!(parsed["windows"][0]["allDay"], json!(false));
         assert!(parsed.get("days").is_none());
         assert!(parsed.get("onlineFrom").is_none());
+
+        let mut config = config;
+        config.manual_persona = Some(Persona::Invisible);
+        save(&dir, &config).unwrap();
+        let (reloaded, warnings) = load(&dir);
+        assert!(warnings.is_empty());
+        assert_eq!(reloaded.manual_persona, Some(Persona::Invisible));
+        assert_eq!(
+            merge(&reloaded, &json!({ "language": "en" })).manual_persona,
+            reloaded.manual_persona
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

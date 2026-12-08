@@ -92,15 +92,18 @@ stdin/stdout.
 
 1. Carga `config.json` de la carpeta de datos y lo mantiene en memoria.
 2. Cada **30 s**: calcula el estado deseado (`Online` dentro de alguna ventana, `Invisible`
-   fuera de todas; un `forceState` activo manda). Si difiere del último aplicado, lo envía
-   al cliente.
+   fuera de todas). El cambio temporal tiene prioridad, seguido de la presencia manual
+   guardada y luego del horario. Si difiere del último aplicado, lo envía al cliente.
 3. **Control del cliente local** (`steam.rs`):
    - `is_running()` recorre la lista de procesos con **Toolhelp**
      (`CreateToolhelp32Snapshot`) y busca `steam.exe`, sin lanzar `tasklist`.
    - `send_persona()` envía `steam://friends/status/online|invisible` con
      **`ShellExecuteW`**, sin `cmd` ni ventana de consola. El envío corre en un hilo con
-     timeout de 2 s para que un shell lento no congele el núcleo. Comprueba el proceso justo
-     antes de enviar para no lanzar Steam sin querer.
+      límite de espera de 2 s para que un shell lento no congele el núcleo. Si vence ese
+      límite, se informa del error y se espera a que termine el envío pendiente antes de
+      reintentar el estado deseado más reciente. Si sigue bloqueado, el panel indica cómo
+      salir desde la bandeja y reiniciar la app. Comprueba el proceso justo antes de enviar
+      para no lanzar Steam sin querer.
 4. **Detección de Steam cada 10 s.** Al arrancar el cliente se espera 10 s y se aplica el
    estado; se reintenta a los 40 s y 90 s por si el auto-login tarda. Al cerrarse Steam se
    limpia el estado aplicado (`persona = null`) y la UI muestra «Steam cerrado».
@@ -108,8 +111,10 @@ stdin/stdout.
    horario: recalcular y aplicar de inmediato.
 6. **Pausa:** deja de enviar cambios y conserva el estado actual; «Reaplicar» sigue
    funcionando porque es una acción manual. **Reanudar:** aplica el horario de inmediato.
-   **Force:** se aplica aunque esté pausado y, al expirar, vuelve al horario si no está
-   pausado.
+    **Force:** se aplica aunque el horario esté pausado. Al expirar, vuelve a la presencia
+    manual si está guardada, o al horario si está activo. **Control manual:** aplica la
+    elección aunque el horario esté pausado, cancela cualquier cambio temporal y persiste
+    tras reiniciar. «Volver al horario» elimina la elección manual y reactiva el horario.
 7. Log con marca de hora en `logs/status.log`; rotación si crece demasiado.
 8. **Limpieza de restos antiguos:** si existen `auth.json`, `profile.json` o `steam-data/`,
    el estado expone `legacyDataPresent`. El comando `deleteLegacyData` (solo con confirmación
@@ -125,7 +130,8 @@ estado «real» garantizado. Si Steam está en modo Offline, en la pantalla de l
 como administrador, el comando puede ignorarse; el log lo registra y el botón «Reaplicar»
 permite reintentar. La app tampoco lee la presencia real: si el usuario cambia el estado a
 mano, no se corrige hasta la próxima transición, el siguiente arranque de la app o de Steam,
-o «Reaplicar»; no hay reaplicación periódica para no pelearse con un cambio manual.
+   o «Reaplicar»; un envío exitoso no se repite periódicamente para no pelearse con un
+   cambio manual hecho directamente en Steam.
 
 **Semántica de los horarios (ventanas que cruzan medianoche):** la configuración guarda
 una lista de ventanas independientes; cada una se define por
@@ -155,8 +161,11 @@ mantiene la ventana de lunes a viernes y añade el fin de semana sin tocar el pr
 **Contrato UI ↔ núcleo:** se conservan los nombres del sidecar para no tocar la UI.
 
 - Comandos (`invoke('sidecar_command')`): `getState`, `getConfig`, `setConfig`,
-  `forceState`, `clearForce`, `pause`, `resume`, `reapply`, `deleteLegacyData`,
+  `setManualPresence`, `forceState`, `clearForce`, `pause`, `resume`, `reapply`, `deleteLegacyData`,
   `getLogTail`, `clearLog`.
+- `setManualPresence` recibe `{ state: "online" | "invisible" | null }`; `null` vuelve al
+  horario. El estado incluye `config.manualPersona` y emite `nextTransition: null` durante
+  el control manual. Si el comando falla, la invocación también devuelve el error.
 - Respuestas: `{ "type":"res", "result":{} }` o `{ "type":"res", "error":"…" }` (evento
   `sidecar-message`).
 - Eventos: `{ "type":"event", "event":"state|log|logsCleared|configChanged|notify",
@@ -180,10 +189,11 @@ mantiene la ventana de lunes a viernes y añade el fin de semana sin tocar el pr
   se recrea al reabrir. Mientras está **minimizada u oculta**, el shell oculta el
   controlador WebView2 (`SetIsVisible(false)`) y la UI pausa temporizadores y animaciones:
   el grupo WebView2 deja de consumir CPU (al restaurar se reanuda sin perder el estado).
-  Cerrar nunca debe terminar el proceso; "Salir" solo desde la bandeja. El redimensionado y
-  el tamaño mínimo (720×520) se mantienen. La suspensión viaja por un canal propio del shell
-  (`window_suspended` al cargar y evento `window-suspended` con un booleano), separado del
-  contrato del núcleo.
+  Cerrar nunca debe terminar el proceso; "Salir" solo desde la bandeja. El tamaño inicial
+  es de 1013×691 píxeles lógicos tanto al iniciar como al reabrir desde la bandeja, y se
+  puede redimensionar hasta un mínimo de 720×520. La suspensión viaja por un canal propio
+  del shell (`window_suspended` al cargar y evento `window-suspended` con un booleano),
+  separado del contrato del núcleo.
 - **Núcleo en proceso**: `main.rs` arranca el `Core` (hilos de detección cada 10 s,
   reevaluación cada 30 s y reintentos de arranque de Steam). No hay sidecar ni supervisor
   que reiniciar; un fallo del núcleo sería un fallo de la app.
@@ -200,7 +210,7 @@ mantiene la ventana de lunes a viernes y añade el fin de semana sin tocar el pr
 
 ### 4.4 UI — `ui/`
 
-Ventana ~900×620, tema oscuro por defecto, organizada en **módulos** navegables desde una
+Ventana de 1013×691 por defecto, tema oscuro, organizada en **módulos** navegables desde una
 barra de navegación en la cabecera (React Router con `HashRouter`: funciona igual en el
 webview de Tauri y en un futuro despliegue PWA servido como sitio estático). Objetivo a
 medio plazo: que la interfaz sea instalable como **PWA**; el primer paso ha sido separar
@@ -230,11 +240,17 @@ preferencia por su cuenta.
 1. **Estado**: "Conectado" / "Invisible" / "Steam cerrado" / "Esperando a Steam" + cuenta
    atrás a la próxima transición ("Online en 2 h 14 min 30 s" / "Invisible a la 01:00"),
    con el detalle configurable en Ajustes › Apariencia, el último cambio aplicado
-   ("Último cambio: Invisible a la 01:00"), el resumen de todos los horarios (una línea por
-   bloque) y los badges de franja/pausa.
+    ("Último cambio: Invisible a la 01:00") y los badges de franja/pausa. El resumen tiene
+    una fila por horario con sus horas o «Todo el día» y una tira semanal que resalta los
+    días de inicio. Si la franja termina al día siguiente, se indica junto a la hora.
 2. **Steam cerrado**: aviso con botón **Abrir Steam** cuando el proceso no está en marcha;
    mientras Steam inicia, un aviso informativo. Si el último comando falló, un aviso con
    botón **Reaplicar ahora**.
+3. **Control manual**: tarjeta debajo del estado con **Ponerme online** y **Ponerme
+   invisible**, deshabilitados si Steam está cerrado o iniciándose. Si hay una elección
+   guardada, el estado muestra «Horario en espera» en lugar de la cuenta atrás y aparece
+   el botón flotante **Volver al horario** en la esquina inferior derecha del panel,
+   incluso con Steam cerrado.
 
 **Ajustes** (`/settings`): configuración persistente y mantenimiento. Una barra lateral
 muestra las secciones y solo se muestra una a la vez (**Horario** por defecto); en anchos muy
@@ -355,6 +371,7 @@ Ejemplo de `config.json`:
     }
   ],
   "paused": false,
+  "manualPersona": null,
   "startWithWindows": false,
   "notifications": false,
   "devMode": false,
@@ -397,6 +414,9 @@ tinte sale de `data-status` y el movimiento, las pausas y el respeto a `prefers-
 viven en la interfaz. El núcleo lo valida, lo guarda y lo reemite en el estado; las configs
 antiguas, con valores no válidos o sin el campo reciben `"full"` al arrancar (el antiguo
 `cardBackground` se lee una vez para conservar el modo de la primera iteración).
+
+`manualPersona` guarda `"online"`, `"invisible"` o `null`. Si falta o no es válido,
+se usa `null` y el horario conserva su comportamiento habitual.
 
 ### 4.7 Empaquetado
 
@@ -498,9 +518,11 @@ con Invisible. Paleta: `#132337` (fondo), `#64C4FD`, `#4DD4A0`, `#6C819E`.
 1. `npm install` y `npm run dev`; abrir el panel desde la bandeja. No hay login: la cabecera
    debe decir «Steam abierto» si el cliente está en marcha. `cargo test` debe pasar los
    tests de config y horario.
-2. Usar "Forzar Conectado" y pedir a un amigo (o cuenta alt) que confirme que aparece
-   Conectado; luego "Forzar Invisible" y confirmar que deja de aparecer Conectado. Si otra
-   sesión está Online, ciérrala para aislar la prueba.
+2. En Control manual, pulsar «Ponerme online» y pedir a un amigo (o cuenta alt) que
+   confirme que apareces Conectado; luego pulsar «Ponerme invisible» y confirmar que
+   dejas de aparecer Conectado. Reiniciar la app con la elección activa, comprobar que se
+   conserva y pulsar «Volver al horario» para recuperar la cuenta atrás. Si otra sesión
+   está Online, ciérrala para aislar la prueba.
 3. Cerrar Steam y comprobar que el panel pasa a «Steam cerrado» y que no se envía nada.
    Volver a abrirlo: tras unos segundos debe aplicar el estado deseado (reintentos a 10/40/90
    s mientras el cliente inicia sesión). «Reaplicar ahora» debe forzar un nuevo envío.

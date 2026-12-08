@@ -1,0 +1,146 @@
+import { Check, Eye, EyeOff, RotateCcw } from 'lucide-react'
+import { useRef, useState } from 'react'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card'
+import { useI18n } from '@/lib/i18n-context'
+import { cmd, type AppState, type Persona } from '@/lib/tauri'
+
+const options = [
+  {
+    persona: 'online',
+    label: 'manual.online',
+    Icon: Eye,
+    tone: 'text-status-online bg-status-online/12',
+    selected: 'aria-pressed:border-status-online/60 aria-pressed:bg-status-online/10',
+  },
+  {
+    persona: 'invisible',
+    label: 'manual.invisible',
+    Icon: EyeOff,
+    tone: 'text-status-invisible bg-status-invisible/12',
+    selected: 'aria-pressed:border-status-invisible/60 aria-pressed:bg-status-invisible/10',
+  },
+] as const
+
+export function ManualPresenceCard({ state }: { state: AppState | null }) {
+  const { t } = useI18n()
+  const heading = useRef<HTMLHeadingElement>(null)
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState<'presence' | 'schedule' | null>(null)
+  const manual = state?.config.manualPersona ?? null
+  const ready = state?.steamRunning && !state.steamStarting
+  const mode = state?.forced
+    ? 'manual.temporary'
+    : manual
+      ? 'manual.mode'
+      : state?.paused
+        ? 'status.paused'
+        : 'manual.auto'
+
+  async function changePresence(persona: Persona | null) {
+    if (pending) return
+    setPending(true)
+    setError(null)
+    try {
+      await cmd('setManualPresence', { state: persona })
+      if (persona === null) heading.current?.focus()
+    } catch {
+      setError(persona === null ? 'schedule' : 'presence')
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return (
+    <>
+      <Card className="gap-3 px-1">
+        <CardHeader className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2
+              ref={heading}
+              tabIndex={-1}
+              className="rounded-sm font-heading text-base font-medium focus-visible:outline-ring"
+              id="manual-presence-title"
+            >
+              {t('manual.title')}
+            </h2>
+            <CardDescription>{t('manual.description')}</CardDescription>
+          </div>
+          {state && (
+            <Badge
+              variant="outline"
+              className={manual ? 'border-ring/40 bg-muted text-foreground' : 'text-muted-foreground'}
+              role="status"
+            >
+              <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
+              {t(mode)}
+              {manual && state.forced && (
+                <span className="sr-only">
+                  {t('manual.afterTemporary', {
+                    state: t(manual === 'online' ? 'common.online' : 'common.invisible'),
+                  })}
+                </span>
+              )}
+            </Badge>
+          )}
+        </CardHeader>
+        <CardContent>
+          <div
+            role="group"
+            aria-labelledby="manual-presence-title"
+            className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-2"
+          >
+            {options.map(({ persona, label, Icon, tone, selected }) => {
+              const active = manual === persona && !state?.forced
+              return (
+                <Button
+                  key={persona}
+                  type="button"
+                  variant="outline"
+                  className={`h-auto min-h-12 scroll-mb-16 justify-start gap-2.5 px-2.5 py-2 text-left whitespace-normal enabled:not-aria-disabled:cursor-pointer motion-reduce:transition-none ${selected}`}
+                  aria-pressed={active}
+                  aria-disabled={pending || undefined}
+                  disabled={!ready}
+                  onClick={() => void changePresence(persona)}
+                >
+                  <span aria-hidden="true" className={`grid size-7 shrink-0 place-items-center rounded-md ${tone}`}>
+                    <Icon />
+                  </span>
+                  <span className="flex-1">{t(label)}</span>
+                  <Check aria-hidden="true" className={active ? 'visible' : 'invisible'} />
+                </Button>
+              )
+            })}
+          </div>
+          {error === 'presence' && (
+            <p role="alert" className="mt-2 text-sm text-destructive">
+              {t('manual.error')}
+            </p>
+          )}
+        </CardContent>
+      </Card>
+      {manual && (
+        <div className="pointer-events-none sticky bottom-3 z-20 mt-auto flex flex-wrap items-center justify-end gap-2">
+          {error === 'schedule' && (
+            <p role="alert" className="rounded-lg bg-card px-3 py-2 text-sm text-destructive shadow-md">
+              {t('manual.error')}
+            </p>
+          )}
+          <Button
+            type="button"
+            variant="outline"
+            className="pointer-events-auto h-auto min-h-11 max-w-full gap-2 rounded-full border-ring/50 bg-card py-1.5 pr-4 pl-1.5 text-start whitespace-normal shadow-md hover:border-ring hover:bg-muted enabled:not-aria-disabled:cursor-pointer aria-disabled:opacity-70 motion-reduce:transition-none dark:border-ring/50 dark:bg-card dark:hover:border-ring dark:hover:bg-muted"
+            aria-disabled={pending || undefined}
+            onClick={() => void changePresence(null)}
+          >
+            <span className="grid size-7 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground">
+              <RotateCcw aria-hidden="true" />
+            </span>
+            {t('manual.return')}
+          </Button>
+        </div>
+      )}
+    </>
+  )
+}

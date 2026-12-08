@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useAutoAnimate } from '@formkit/auto-animate/react'
+import { CalendarDays, Moon } from 'lucide-react'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -9,9 +10,10 @@ import { StatusOrb } from '@/components/StatusOrb'
 import { useAppSuspended } from '@/lib/app-suspended'
 import { formatClock, formatClockAt, type Translate } from '@/lib/i18n'
 import { useI18n } from '@/lib/i18n-context'
-import { formatDayRange } from '@/lib/schedule'
+import { DAY_ORDER, formatDayRange, windowCrossesMidnight } from '@/lib/schedule'
 import { steamStatus } from '@/lib/status'
 import { cmd, openSteam, type AppState } from '@/lib/tauri'
+import { cn } from '@/lib/utils'
 
 /** Maps the core state to the label shown next to the orb. */
 function statusText(state: AppState | null, t: Translate): string {
@@ -62,20 +64,23 @@ export function StatusPanel({ state }: { state: AppState | null }) {
   const countdownMs = state?.paused ? null : state?.nextTransition ? state.nextTransition.at - now : null
   const next = state?.nextTransition ?? null
   const cfg = state?.config ?? null
+  const manual = cfg?.manualPersona != null
   const orb = steamStatus(state)
   const label = statusText(state, t)
   // The label is composed here (not in the core) so it follows the UI language and
   // time format, and the "no schedule" case is a real state check, not a string match.
   const nextLabel = !state
     ? '—'
-    : next
-      ? t('status.nextAt', {
-          state: t(next.to === 'online' ? 'common.online' : 'common.invisible'),
-          time: formatClockAt(next.at, lang),
-        })
-      : state.inWindow
-        ? t('status.noNextChange')
-        : t('common.noSchedule')
+    : manual
+      ? t('manual.scheduleOnHold')
+      : next
+        ? t('status.nextAt', {
+            state: t(next.to === 'online' ? 'common.online' : 'common.invisible'),
+            time: formatClockAt(next.at, lang),
+          })
+        : state.inWindow
+          ? t('status.noNextChange')
+          : t('common.noSchedule')
 
   return (
     <Card className="relative overflow-hidden" data-status={orb}>
@@ -87,7 +92,9 @@ export function StatusPanel({ state }: { state: AppState | null }) {
             <div className="text-sm text-muted-foreground">{statusSubtitle(state, t, lang)}</div>
           </div>
           <div className="ml-auto text-right">
-            <div className="text-xs uppercase tracking-wide text-muted-foreground">{t('status.nextChange')}</div>
+            <div className="text-xs uppercase tracking-wide text-muted-foreground">
+              {t(manual ? 'status.scheduleLabel' : 'status.nextChange')}
+            </div>
             <div className="text-sm font-medium">{nextLabel}</div>
             {countdownMs !== null && (
               <div className="flex items-baseline justify-end gap-1.5 text-2xl font-semibold tabular-nums text-muted-foreground">
@@ -105,13 +112,13 @@ export function StatusPanel({ state }: { state: AppState | null }) {
         </div>
 
         <div ref={badgesRef} className="flex flex-wrap items-center gap-2">
-          {state?.paused && <Badge variant="secondary">{t('status.paused')}</Badge>}
-          {!state?.paused && state?.inWindow && (
+          {!manual && state?.paused && <Badge variant="secondary">{t('status.paused')}</Badge>}
+          {!manual && !state?.paused && state?.inWindow && (
             <Badge variant="outline" className="border-status-online/40 text-status-online">
               {t('status.inWindow')}
             </Badge>
           )}
-          {!state?.paused && state && !state.inWindow && (
+          {!manual && !state?.paused && state && !state.inWindow && (
             <Badge variant="outline" className="border-status-invisible/40 text-status-invisible">
               {t('status.outOfWindow')}
             </Badge>
@@ -127,28 +134,57 @@ export function StatusPanel({ state }: { state: AppState | null }) {
         </div>
 
         {cfg && (
-          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 border-t border-border/60 pt-3 text-xs text-muted-foreground">
-            <span className="font-medium">{t('status.scheduleLabel')}</span>
+          <section aria-labelledby="status-schedule-title" className="space-y-2.5 border-t border-border/60 pt-3">
+            <h2 id="status-schedule-title" className="flex items-center gap-2 text-sm font-medium">
+              <CalendarDays aria-hidden="true" className="size-4 text-muted-foreground" />
+              {t('status.scheduleTitle')}
+            </h2>
             {cfg.windows.length === 0 ? (
-              <span>{t('common.noSchedule')}</span>
+              <p className="text-xs text-muted-foreground">{t('common.noSchedule')}</p>
             ) : (
-              <span className="grid gap-0.5">
+              <ul role="list" className="grid gap-1.5">
                 {cfg.windows.map((window, index) => (
-                  <span key={index}>
-                    {window.allDay
-                      ? t('status.scheduleAllDay', {
-                          days: formatDayRange(window.days, t),
-                        })
-                      : t('status.scheduleSummary', {
-                          days: formatDayRange(window.days, t),
-                          from: formatClock(window.from, lang),
-                          until: formatClock(window.until, lang),
-                        })}
-                  </span>
+                  <li
+                    key={index}
+                    className="grid items-center gap-x-4 gap-y-2 rounded-lg bg-muted/65 px-3 py-2.5 sm:grid-cols-[minmax(0,1fr)_auto]"
+                  >
+                    <div>
+                      <p className="text-sm font-semibold">{formatDayRange(window.days, t)}</p>
+                      <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground tabular-nums">
+                        {window.allDay
+                          ? t('schedule.allDay')
+                          : t('status.scheduleTimeRange', {
+                              from: formatClock(window.from, lang),
+                              until: formatClock(window.until, lang),
+                            })}
+                        {!window.allDay && windowCrossesMidnight(window.from, window.until) && (
+                          <span className="inline-flex items-center gap-1">
+                            <Moon aria-hidden="true" className="size-3" />
+                            {t('status.scheduleNextDay')}
+                          </span>
+                        )}
+                      </p>
+                    </div>
+                    <div aria-hidden="true" className="grid grid-cols-7 gap-1 sm:w-60">
+                      {DAY_ORDER.map((day) => (
+                        <span
+                          key={day}
+                          className={cn(
+                            'grid min-h-6 place-items-center rounded-sm text-[10px]',
+                            window.days.includes(day)
+                              ? 'bg-status-online/15 font-semibold text-status-online'
+                              : 'bg-card text-muted-foreground',
+                          )}
+                        >
+                          {t(`day.${day}`)}
+                        </span>
+                      ))}
+                    </div>
+                  </li>
                 ))}
-              </span>
+              </ul>
             )}
-          </div>
+          </section>
         )}
 
         <div ref={alertsRef} className="grid gap-3 empty:hidden">
@@ -175,7 +211,9 @@ export function StatusPanel({ state }: { state: AppState | null }) {
             <Alert variant="destructive">
               <AlertTitle>{t('status.applyError')}</AlertTitle>
               <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
-                <span>{state.lastApplyError}</span>
+                <span>
+                  {state.presenceDispatchStalled ? t('status.dispatchStalled') : state.lastApplyError}
+                </span>
                 <Button size="sm" variant="outline" onClick={() => void cmd('reapply')}>
                   {t('steamClient.reapply')}
                 </Button>

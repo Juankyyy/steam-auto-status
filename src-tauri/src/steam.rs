@@ -8,7 +8,7 @@
 //! - URL dispatch uses `ShellExecuteW` (no `cmd /c start` console flash).
 
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -84,26 +84,63 @@ pub fn is_running() -> bool {
     false
 }
 
-/// Asks the running Steam client to change its own presence.
-pub fn send_persona(persona: Persona) -> Result<(), String> {
-    dispatch(persona.url())
+/// Keeps presence commands ordered even if the Windows shell takes longer than our timeout.
+#[derive(Default)]
+pub struct PresenceDispatch {
+    pending: Option<mpsc::Receiver<Result<(), String>>>,
+    timed_out_at: Option<Instant>,
+}
+
+impl PresenceDispatch {
+    pub fn is_stalled(&self) -> bool {
+        self.timed_out_at
+            .is_some_and(|at| at.elapsed() >= Duration::from_secs(15))
+    }
+
+    pub fn send(&mut self, persona: Persona) -> Result<(), String> {
+        self.dispatch(Duration::from_secs(2), move || {
+            send_url_blocking(persona.url())
+        })
+    }
+
+    fn dispatch(
+        &mut self,
+        timeout: Duration,
+        send: impl FnOnce() -> Result<(), String> + Send + 'static,
+    ) -> Result<(), String> {
+        if let Some(previous) = &self.pending {
+            if previous.try_recv() == Err(mpsc::TryRecvError::Empty) {
+                return Err("A previous Steam presence command is still pending".into());
+            }
+            self.pending = None;
+            self.timed_out_at = None;
+        }
+
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(send());
+        });
+        match receiver.recv_timeout(timeout) {
+            Ok(result) => result,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                // Keep the receiver so a subsequent request cannot overtake this one.
+                // The core retries its latest target instead of queuing stale commands.
+                self.pending = Some(receiver);
+                self.timed_out_at = Some(Instant::now());
+                Err("Timed out waiting for the Steam presence command".into())
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                Err("ShellExecuteW worker stopped unexpectedly".into())
+            }
+        }
+    }
 }
 
 /// Opens the Steam client, or focuses it when it is already running.
 pub fn open_main() -> Result<(), String> {
-    dispatch("steam://open/main")
-}
-
-/// Runs `ShellExecuteW` on a short-lived worker and waits at most a couple of seconds.
-///
-/// Windows can occasionally make the shell block while it dispatches a protocol URL (for
-/// example when Steam is busy). The core must never freeze on that: after the timeout we
-/// consider the URL handed to the shell and let Steam finish at its own pace.
-fn dispatch(url: &str) -> Result<(), String> {
     let (sender, receiver) = mpsc::channel();
-    let owned = url.to_string();
     std::thread::spawn(move || {
-        let _ = sender.send(send_url_blocking(&owned));
+        let _ = sender.send(send_url_blocking("steam://open/main"));
     });
 
     match receiver.recv_timeout(Duration::from_secs(2)) {
@@ -153,4 +190,48 @@ fn to_wide(value: &str) -> Vec<u16> {
 #[cfg(not(windows))]
 fn send_url_blocking(_url: &str) -> Result<(), String> {
     Err("Steam control is only supported on Windows".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn newest_presence_can_send_only_after_a_timed_out_send_finishes() {
+        let mut dispatch = PresenceDispatch::default();
+        let (release, blocked) = mpsc::channel();
+        let (sent, received) = mpsc::channel();
+        let first = sent.clone();
+        let timeout = Duration::from_secs(2);
+        let result = dispatch.dispatch(Duration::ZERO, move || {
+            blocked.recv().unwrap();
+            first.send(Persona::Online).unwrap();
+            Ok(())
+        });
+        assert!(result.is_err());
+        assert_eq!(
+            dispatch.dispatch(Duration::ZERO, || panic!("overlapping send")),
+            Err("A previous Steam presence command is still pending".into())
+        );
+
+        release.send(()).unwrap();
+        let previous = dispatch.pending.take().unwrap();
+        assert_eq!(previous.recv_timeout(timeout), Ok(Ok(())));
+        assert_eq!(
+            previous.recv_timeout(timeout),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        );
+        // A completed worker with no result left is treated as finished on the next send.
+        dispatch.pending = Some(previous);
+        dispatch
+            .dispatch(timeout, move || {
+                sent.send(Persona::Invisible).unwrap();
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(
+            received.try_iter().collect::<Vec<_>>(),
+            [Persona::Online, Persona::Invisible]
+        );
+    }
 }

@@ -1,3 +1,4 @@
+import { ManualPresenceCard } from '@/components/ManualPresenceCard'
 import { StatusPanel } from '@/components/StatusPanel'
 import { useAppContext } from '@/lib/app-context'
 
@@ -5,5 +6,10 @@ import { useAppContext } from '@/lib/app-context'
 export function Dashboard() {
   const { state } = useAppContext()
 
-  return <StatusPanel state={state} />
+  return (
+    <div className="flex flex-1 flex-col gap-3">
+      <StatusPanel state={state} />
+      <ManualPresenceCard state={state} />
+    </div>
+  )
 }

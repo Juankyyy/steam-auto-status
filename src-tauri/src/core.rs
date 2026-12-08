@@ -65,6 +65,7 @@ struct Inner {
     applied_persona: Option<Persona>,
     last_applied_at: Option<i64>,
     last_apply_error: Option<String>,
+    presence_dispatch: steam::PresenceDispatch,
     force: Option<Force>,
     /// Last desired state we warned about while Steam was closed (avoids log/notify spam).
     last_missing_persona: Option<Persona>,
@@ -82,6 +83,7 @@ impl Inner {
             applied_persona: None,
             last_applied_at: None,
             last_apply_error: None,
+            presence_dispatch: steam::PresenceDispatch::default(),
             force: None,
             last_missing_persona: None,
             steam_start_attempt: 0,
@@ -205,9 +207,14 @@ impl Core {
     fn build_state(&self, inner: &Inner) -> Value {
         let now = Local::now();
         let now_ms = now.timestamp_millis();
-        let next = schedule::next_transition(now, &inner.config);
+        let manual = inner.config.manual_persona.is_some();
+        let next = if manual {
+            None
+        } else {
+            schedule::next_transition(now, &inner.config)
+        };
         let in_window = schedule::in_window_at(now, &inner.config);
-        let desired = desired_persona(inner, now);
+        let desired = target_persona(inner, now, true).unwrap_or(Persona::Invisible);
         let persona = inner.applied_persona;
         let language = inner.config.language.as_str();
 
@@ -225,6 +232,7 @@ impl Core {
             let shown = persona.unwrap_or(desired);
             let next_label = match next {
                 Some((at, to)) => next_label(language, to, at),
+                None if manual => ui(language, "manual").to_string(),
                 // No upcoming change while still inside a window means the schedule
                 // covers every day (for example, all-day every day).
                 None if in_window => ui(language, "noNextChange").to_string(),
@@ -236,7 +244,7 @@ impl Core {
                 next_label
             ));
         }
-        if inner.config.paused {
+        if inner.config.paused && !manual {
             tooltip.push_str(" — ");
             tooltip.push_str(ui(language, "paused"));
         }
@@ -256,6 +264,7 @@ impl Core {
             "forced": forced,
             "lastAppliedAt": inner.last_applied_at,
             "lastApplyError": inner.last_apply_error,
+            "presenceDispatchStalled": inner.last_apply_error.is_some() && inner.presence_dispatch.is_stalled(),
             "legacyDataPresent": self.legacy_present(),
             "nextTransition": next.map(|(at, to)| json!({ "at": at, "to": to })),
             "config": &inner.config,
@@ -279,15 +288,11 @@ impl Core {
     /// resume, manual reapply); `ignore_pause` lets an explicit user action run while the
     /// automatic schedule is paused.
     fn apply_persona_locked(&self, inner: &mut Inner, force_apply: bool, ignore_pause: bool) {
-        let active_force = inner.force.filter(|force| now_ms() < force.until);
-        if inner.config.paused && active_force.is_none() && !ignore_pause {
+        let Some(wanted) = target_persona(inner, Local::now(), ignore_pause) else {
             return;
-        }
-
-        let wanted = active_force
-            .map(|force| force.persona)
-            .unwrap_or_else(|| desired_persona(inner, Local::now()));
-        if !force_apply && inner.applied_persona == Some(wanted) {
+        };
+        if !force_apply && inner.applied_persona == Some(wanted) && inner.last_apply_error.is_none()
+        {
             return;
         }
 
@@ -322,16 +327,12 @@ impl Core {
             return;
         }
 
-        // Pause, resume, force or a schedule edit may have landed while the process check
-        // was running. Re-evaluate before sending so a stale state does not win.
-        let latest_force = inner.force.filter(|force| now_ms() < force.until);
-        if inner.config.paused && latest_force.is_none() && !ignore_pause {
+        // The clock can cross a schedule boundary or temporary override expiry during
+        // the process check. Re-evaluate before sending while still holding the lock.
+        let Some(latest_wanted) = target_persona(inner, Local::now(), ignore_pause) else {
             self.push_state(inner);
             return;
-        }
-        let latest_wanted = latest_force
-            .map(|force| force.persona)
-            .unwrap_or_else(|| desired_persona(inner, Local::now()));
+        };
         if latest_wanted != wanted {
             self.apply_persona_locked(inner, force_apply, ignore_pause);
             return;
@@ -342,7 +343,7 @@ impl Core {
             self.log("Steam client is running");
         }
         let previous = inner.applied_persona;
-        match steam::send_persona(wanted) {
+        match inner.presence_dispatch.send(wanted) {
             Ok(()) => {
                 inner.applied_persona = Some(wanted);
                 inner.last_applied_at = Some(now_ms());
@@ -369,9 +370,13 @@ impl Core {
                 self.push_state(inner);
             }
             Err(error) => {
-                inner.last_apply_error = Some(error.clone());
-                self.log(&format!("Could not send the presence command: {error}"));
-                self.push_state(inner);
+                // An earlier timed-out command may still reach Steam. Retry even if the
+                // latest target matches the last presence we successfully sent.
+                if inner.last_apply_error.as_deref() != Some(&error) {
+                    self.log(&format!("Could not send the presence command: {error}"));
+                    inner.last_apply_error = Some(error);
+                    self.push_state(inner);
+                }
             }
         }
     }
@@ -467,7 +472,7 @@ impl Core {
         let mut inner = self.lock();
         if let Some(force) = inner.force {
             if now_ms() >= force.until {
-                self.log("Temporary override finished; back to the schedule");
+                self.log("Temporary override finished");
                 inner.force = None;
             }
         }
@@ -480,7 +485,7 @@ impl Core {
     // ---------------------------------------------------------------- commands
 
     /// Handles one UI command; replies with a `res` event exactly like the sidecar did.
-    pub fn handle_command(&self, method: &str, params: Value) {
+    pub fn handle_command(&self, method: &str, params: Value) -> Result<(), String> {
         match method {
             "getState" => self.respond(Ok(self.snapshot())),
             "getConfig" => {
@@ -488,6 +493,11 @@ impl Core {
                 self.respond(Ok(to_value(&config)));
             }
             "setConfig" => self.cmd_set_config(params),
+            "setManualPresence" => {
+                let result = self.cmd_set_manual_presence(params);
+                self.respond(result.clone());
+                return result.map(|_| ());
+            }
             "forceState" => self.cmd_force_state(params),
             "clearForce" => self.cmd_clear_force(),
             "pause" => self.cmd_pause(),
@@ -498,6 +508,39 @@ impl Core {
             "clearLog" => self.cmd_clear_log(),
             other => self.respond(Err(format!("Unknown method: {other}"))),
         }
+        Ok(())
+    }
+
+    fn cmd_set_manual_presence(&self, params: Value) -> Result<Value, String> {
+        let state = params.get("state").ok_or("Missing manual presence state")?;
+        let persona = serde_json::from_value::<Option<Persona>>(state.clone())
+            .map_err(|_| "Invalid manual presence state".to_string())?;
+        let mut inner = self.lock();
+        if persona.is_some() && (!inner.steam_running || inner.steam_starting) {
+            return Err("Steam is not ready".into());
+        }
+
+        let mut next = inner.config.clone();
+        next.manual_persona = persona;
+        if persona.is_none() {
+            next.paused = false;
+        }
+        if let Err(error) = config::save(&self.data_dir, &next) {
+            self.log(&format!("Could not save config.json: {error}"));
+            return Err("Could not save manual presence".into());
+        }
+
+        inner.config = next;
+        inner.force = None;
+        if let Some(persona) = persona {
+            self.log(&format!("Manual presence: {}", persona.label()));
+        } else {
+            self.log("Manual presence ended; following the schedule");
+        }
+        self.apply_persona_locked(&mut inner, true, false);
+        self.emit_event("configChanged", to_value(&inner.config));
+        self.push_state(&inner);
+        Ok(self.build_state(&inner))
     }
 
     fn cmd_set_config(&self, params: Value) {
@@ -568,6 +611,7 @@ impl Core {
             self.log(&format!("Could not save config.json: {error}"));
         }
         self.log("Automation paused");
+        self.apply_persona_locked(&mut inner, false, false);
         self.emit_event("configChanged", to_value(&inner.config));
         self.push_state(&inner);
         self.respond(Ok(to_value(&inner.config)));
@@ -653,16 +697,44 @@ fn to_value<T: serde::Serialize>(value: &T) -> Value {
     serde_json::to_value(value).unwrap_or(Value::Null)
 }
 
-fn desired_persona(inner: &Inner, now: DateTime<Local>) -> Persona {
-    if let Some(force) = inner.force {
-        if now.timestamp_millis() < force.until {
-            return force.persona;
-        }
-    }
-    if schedule::in_window_at(now, &inner.config) {
-        Persona::Online
-    } else {
-        Persona::Invisible
+fn target_persona(inner: &Inner, now: DateTime<Local>, ignore_pause: bool) -> Option<Persona> {
+    inner
+        .force
+        .filter(|force| now.timestamp_millis() < force.until)
+        .map(|force| force.persona)
+        .or(inner.config.manual_persona)
+        .or_else(|| {
+            (ignore_pause || !inner.config.paused).then(|| {
+                if schedule::in_window_at(now, &inner.config) {
+                    Persona::Online
+                } else {
+                    Persona::Invisible
+                }
+            })
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn temporary_override_falls_back_to_manual_presence_even_while_paused() {
+        let mut inner = Inner::new(Config {
+            paused: true,
+            manual_persona: Some(Persona::Online),
+            ..Config::default()
+        });
+        let now = Local::now();
+        inner.force = Some(Force {
+            persona: Persona::Invisible,
+            until: now.timestamp_millis() + 1,
+        });
+        assert_eq!(target_persona(&inner, now, false), Some(Persona::Invisible));
+        let later = now + chrono::Duration::milliseconds(1);
+        assert_eq!(target_persona(&inner, later, false), Some(Persona::Online));
+        inner.config.manual_persona = None;
+        assert_eq!(target_persona(&inner, later, false), None);
     }
 }
 
@@ -686,6 +758,7 @@ fn ui(language: &str, key: &str) -> &'static str {
             "steamNotRunning" => "Steam is not running",
             "steamStarting" => "Steam is starting",
             "paused" => "Automation paused",
+            "manual" => "Manual mode",
             "steamMissingBody" => "Could not change the status because Steam is not running.",
             _ => "",
         }
@@ -700,6 +773,7 @@ fn ui(language: &str, key: &str) -> &'static str {
             "steamNotRunning" => "Steam no está abierto",
             "steamStarting" => "Steam está iniciando",
             "paused" => "Automatización en pausa",
+            "manual" => "Modo manual",
             "steamMissingBody" => "No se pudo cambiar el estado porque Steam no está abierto.",
             _ => "",
         }

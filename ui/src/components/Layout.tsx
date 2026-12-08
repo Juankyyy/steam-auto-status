@@ -91,11 +91,11 @@ export function Layout() {
 
       <main
         ref={mainRef}
-        className="relative z-10 min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]"
+        className="relative z-10 flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-gutter:stable]"
       >
         <header
           className={cn(
-            'sticky top-0 z-40 flex flex-wrap items-center gap-x-4 gap-y-3 border-b px-6 py-3 transition-[background-color,border-color,box-shadow,backdrop-filter] duration-300',
+            'sticky top-0 z-40 flex shrink-0 flex-wrap items-center gap-x-4 gap-y-3 border-b px-6 py-3 transition-[background-color,border-color,box-shadow,backdrop-filter] duration-300',
             scrolled
               ? 'border-border/60 bg-background/85 shadow-sm backdrop-blur-xl'
               : 'border-border/60 bg-background',
@@ -127,10 +127,10 @@ export function Layout() {
           </div>
         </header>
 
-        <div className="p-6">
+        <div className="flex flex-1 flex-col p-6">
           {/* Keyed by route so the module content plays its entrance transition;
               the titlebar and sticky header stay in place. */}
-          <div key={location.pathname} className="page-enter">
+          <div key={location.pathname} className="page-enter flex flex-1 flex-col">
             <Outlet />
           </div>
         </div>
