@@ -235,14 +235,17 @@ dibuja mientras el puntero se mueve; el bucle se apaga al asentarse. Con
 sigue siendo la fuente de verdad accesible. NumberFlow y AutoAnimate respetan también esa
 preferencia por su cuenta.
 
-**Panel de control** (`/`): estado del cliente y resumen de los horarios:
+**Panel de control** (`/`): estado del cliente y resumen de los horarios. Si el contenido
+no cabe en la ventana, el panel se puede desplazar con la barra oculta.
 
 1. **Estado**: "Conectado" / "Invisible" / "Steam cerrado" / "Esperando a Steam" + cuenta
    atrás a la próxima transición ("Online en 2 h 14 min 30 s" / "Invisible a la 01:00"),
    con el detalle configurable en Ajustes › Apariencia, el último cambio aplicado
     ("Último cambio: Invisible a la 01:00") y los badges de franja/pausa. El resumen tiene
     una fila por horario con sus horas o «Todo el día» y una tira semanal que resalta los
-    días de inicio. Si la franja termina al día siguiente, se indica junto a la hora.
+     días de inicio. Si la franja termina al día siguiente, se indica junto a la hora.
+     Cada fila enlaza a su tarjeta en Ajustes › Horario, que se desplaza a la vista, recibe
+     el foco y se resalta brevemente.
 2. **Steam cerrado**: aviso con botón **Abrir Steam** cuando el proceso no está en marcha;
    mientras Steam inicia, un aviso informativo. Si el último comando falló, un aviso con
    botón **Reaplicar ahora**.
@@ -250,12 +253,17 @@ preferencia por su cuenta.
    invisible**, deshabilitados si Steam está cerrado o iniciándose. Si hay una elección
    guardada, el estado muestra «Horario en espera» en lugar de la cuenta atrás y aparece
    el botón flotante **Volver al horario** en la esquina inferior derecha del panel,
-   incluso con Steam cerrado.
+    incluso con Steam cerrado. Al confirmarse la vuelta al horario, el botón se
+     desvanece y la información del horario reaparece. La tarjeta de estado y el
+     espacio del botón cambian de altura suavemente en ambos sentidos, salvo si
+     está activado el movimiento reducido.
 
 **Ajustes** (`/settings`): configuración persistente y mantenimiento. Una barra lateral
 muestra las secciones y solo se muestra una a la vez (**Horario** por defecto); en anchos muy
 estrechos (por debajo del mínimo de la ventana) la barra pasa a una fila horizontal. La
-sección activa es estado local de la UI: no añade rutas ni cambia el contrato IPC.
+ sección activa es estado local de la UI: no añade rutas ni cambia el contrato IPC. Los
+ enlaces del panel indican la tarjeta de destino en la URL de Ajustes; si ya no coincide
+ con un horario, se muestra la sección desde arriba.
 
 - **Horario**: lista de horarios independientes. Cada tarjeta tiene sus días, un
   interruptor **«Todo el día»**, horas inicio/fin con campos segmentados (24 h, o 12 h con

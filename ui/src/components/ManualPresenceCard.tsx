@@ -54,7 +54,7 @@ export function ManualPresenceCard({ state }: { state: AppState | null }) {
 
   return (
     <>
-      <Card className="gap-3 px-1">
+      <Card className="mt-3 shrink-0 gap-3 px-1">
         <CardHeader className="flex flex-wrap items-start justify-between gap-2">
           <div>
             <h2
@@ -120,27 +120,33 @@ export function ManualPresenceCard({ state }: { state: AppState | null }) {
           )}
         </CardContent>
       </Card>
-      {manual && (
-        <div className="pointer-events-none sticky bottom-3 z-20 mt-auto flex flex-wrap items-center justify-end gap-2">
-          {error === 'schedule' && (
-            <p role="alert" className="rounded-lg bg-card px-3 py-2 text-sm text-destructive shadow-md">
-              {t('manual.error')}
-            </p>
-          )}
-          <Button
-            type="button"
-            variant="outline"
-            className="pointer-events-auto h-auto min-h-11 max-w-full gap-2 rounded-full border-ring/50 bg-card py-1.5 pr-4 pl-1.5 text-start whitespace-normal shadow-md hover:border-ring hover:bg-muted enabled:not-aria-disabled:cursor-pointer aria-disabled:opacity-70 motion-reduce:transition-none dark:border-ring/50 dark:bg-card dark:hover:border-ring dark:hover:bg-muted"
-            aria-disabled={pending || undefined}
-            onClick={() => void changePresence(null)}
-          >
-            <span className="grid size-7 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground">
-              <RotateCcw aria-hidden="true" />
-            </span>
-            {t('manual.return')}
-          </Button>
+      <div
+        data-active={manual !== null}
+        inert={manual === null}
+        className="return-to-schedule pointer-events-none sticky bottom-3 z-20 mt-auto grid shrink-0"
+      >
+        <div className="min-h-0 overflow-clip [overflow-clip-margin:8px]">
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-3">
+            {error === 'schedule' && (
+              <p role="alert" className="rounded-lg bg-card px-3 py-2 text-sm text-destructive shadow-md">
+                {t('manual.error')}
+              </p>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              className="pointer-events-auto h-auto min-h-11 max-w-full gap-2 rounded-full border-ring/50 bg-card py-1.5 pr-4 pl-1.5 text-start whitespace-normal shadow-md hover:border-ring hover:bg-muted enabled:not-aria-disabled:cursor-pointer aria-disabled:opacity-70 motion-reduce:transition-none dark:border-ring/50 dark:bg-card dark:hover:border-ring dark:hover:bg-muted"
+              aria-disabled={pending || undefined}
+              onClick={() => void changePresence(null)}
+            >
+              <span className="grid size-7 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground">
+                <RotateCcw aria-hidden="true" />
+              </span>
+              {t('manual.return')}
+            </Button>
+          </div>
         </div>
-      )}
+      </div>
     </>
   )
 }

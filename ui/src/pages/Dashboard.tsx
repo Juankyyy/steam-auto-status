@@ -7,7 +7,7 @@ export function Dashboard() {
   const { state } = useAppContext()
 
   return (
-    <div className="flex flex-1 flex-col gap-3">
+    <div className="flex flex-1 flex-col">
       <StatusPanel state={state} />
       <ManualPresenceCard state={state} />
     </div>

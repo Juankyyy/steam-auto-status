@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useAutoAnimate } from '@formkit/auto-animate/react'
-import { CalendarDays, Moon } from 'lucide-react'
+import { CalendarDays, ChevronRight, Moon } from 'lucide-react'
+import { Link } from 'react-router'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -10,9 +11,10 @@ import { StatusOrb } from '@/components/StatusOrb'
 import { useAppSuspended } from '@/lib/app-suspended'
 import { formatClock, formatClockAt, type Translate } from '@/lib/i18n'
 import { useI18n } from '@/lib/i18n-context'
-import { DAY_ORDER, formatDayRange, windowCrossesMidnight } from '@/lib/schedule'
+import { DAY_ORDER, formatDayRange, scheduleTargetKey, windowCrossesMidnight } from '@/lib/schedule'
 import { steamStatus } from '@/lib/status'
 import { cmd, openSteam, type AppState } from '@/lib/tauri'
+import { useModeHeightTransition } from '@/lib/use-mode-height-transition'
 import { cn } from '@/lib/utils'
 
 /** Maps the core state to the label shown next to the orb. */
@@ -65,6 +67,7 @@ export function StatusPanel({ state }: { state: AppState | null }) {
   const next = state?.nextTransition ?? null
   const cfg = state?.config ?? null
   const manual = cfg?.manualPersona != null
+  const { cardRef, contentRef } = useModeHeightTransition(manual, suspended)
   const orb = steamStatus(state)
   const label = statusText(state, t)
   // The label is composed here (not in the core) so it follows the UI language and
@@ -83,15 +86,15 @@ export function StatusPanel({ state }: { state: AppState | null }) {
           : t('common.noSchedule')
 
   return (
-    <Card className="relative overflow-hidden" data-status={orb}>
-      <CardContent className="relative z-10 flex flex-col gap-5 p-6">
+    <Card ref={cardRef} className="relative shrink-0 overflow-hidden" data-status={orb}>
+      <CardContent ref={contentRef} className="relative z-10 flex shrink-0 flex-col gap-5 p-6">
         <div className="flex flex-wrap items-center gap-5">
           <StatusOrb status={orb} />
           <div key={label} className="status-swap min-w-40">
             <div className="text-3xl font-semibold tracking-tight">{label}</div>
             <div className="text-sm text-muted-foreground">{statusSubtitle(state, t, lang)}</div>
           </div>
-          <div className="ml-auto text-right">
+          <div key={manual ? 'manual' : 'schedule'} className="status-swap ml-auto text-right">
             <div className="text-xs uppercase tracking-wide text-muted-foreground">
               {t(manual ? 'status.scheduleLabel' : 'status.nextChange')}
             </div>
@@ -144,42 +147,48 @@ export function StatusPanel({ state }: { state: AppState | null }) {
             ) : (
               <ul role="list" className="grid gap-1.5">
                 {cfg.windows.map((window, index) => (
-                  <li
-                    key={index}
-                    className="grid items-center gap-x-4 gap-y-2 rounded-lg bg-muted/65 px-3 py-2.5 sm:grid-cols-[minmax(0,1fr)_auto]"
-                  >
-                    <div>
-                      <p className="text-sm font-semibold">{formatDayRange(window.days, t)}</p>
-                      <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground tabular-nums">
-                        {window.allDay
-                          ? t('schedule.allDay')
-                          : t('status.scheduleTimeRange', {
-                              from: formatClock(window.from, lang),
-                              until: formatClock(window.until, lang),
-                            })}
-                        {!window.allDay && windowCrossesMidnight(window.from, window.until) && (
-                          <span className="inline-flex items-center gap-1">
-                            <Moon aria-hidden="true" className="size-3" />
-                            {t('status.scheduleNextDay')}
-                          </span>
-                        )}
-                      </p>
-                    </div>
-                    <div aria-hidden="true" className="grid grid-cols-7 gap-1 sm:w-60">
-                      {DAY_ORDER.map((day) => (
-                        <span
-                          key={day}
-                          className={cn(
-                            'grid min-h-6 place-items-center rounded-sm text-[10px]',
-                            window.days.includes(day)
-                              ? 'bg-status-online/15 font-semibold text-status-online'
-                              : 'bg-card text-muted-foreground',
+                  <li key={index}>
+                    <Link
+                      to={`/settings?schedule=${encodeURIComponent(scheduleTargetKey(window, index))}`}
+                      className="group relative grid items-center gap-x-4 gap-y-2 rounded-lg bg-muted/65 py-2.5 pr-9 pl-3 outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring sm:grid-cols-[minmax(0,1fr)_auto]"
+                    >
+                      <div>
+                        <p className="text-sm font-semibold">{formatDayRange(window.days, t)}</p>
+                        <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground tabular-nums">
+                          {window.allDay
+                            ? t('schedule.allDay')
+                            : t('status.scheduleTimeRange', {
+                                from: formatClock(window.from, lang),
+                                until: formatClock(window.until, lang),
+                              })}
+                          {!window.allDay && windowCrossesMidnight(window.from, window.until) && (
+                            <span className="inline-flex items-center gap-1">
+                              <Moon aria-hidden="true" className="size-3" />
+                              {t('status.scheduleNextDay')}
+                            </span>
                           )}
-                        >
-                          {t(`day.${day}`)}
-                        </span>
-                      ))}
-                    </div>
+                        </p>
+                      </div>
+                      <div aria-hidden="true" className="grid grid-cols-7 gap-1 sm:w-60">
+                        {DAY_ORDER.map((day) => (
+                          <span
+                            key={day}
+                            className={cn(
+                              'grid min-h-6 place-items-center rounded-sm text-[10px]',
+                              window.days.includes(day)
+                                ? 'bg-status-online/15 font-semibold text-status-online'
+                                : 'bg-card text-muted-foreground',
+                            )}
+                          >
+                            {t(`day.${day}`)}
+                          </span>
+                        ))}
+                      </div>
+                      <ChevronRight
+                        aria-hidden="true"
+                        className="absolute top-1/2 right-3 size-4 -translate-y-1/2 text-muted-foreground group-hover:text-foreground"
+                      />
+                    </Link>
                   </li>
                 ))}
               </ul>

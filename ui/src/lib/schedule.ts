@@ -1,10 +1,15 @@
 import type { Translate } from '@/lib/i18n'
-import type { Day } from '@/lib/tauri'
+import type { Day, ScheduleWindow } from '@/lib/tauri'
 
 /** Weekday order (Monday first) used across the schedule UI. */
 export const DAY_ORDER: Day[] = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']
 
 export const DAY_MINUTES = 24 * 60
+
+/** The position distinguishes identical rows; the contents guard against a stale link. */
+export function scheduleTargetKey(window: ScheduleWindow, index: number): string {
+  return [index, window.days.join('-'), window.allDay ? 'all-day' : 'timed', window.from, window.until].join('/')
+}
 
 /** Parses "HH:MM" into minutes since midnight, wrapping out-of-range values. */
 export function timeToMinutes(hm: string): number {

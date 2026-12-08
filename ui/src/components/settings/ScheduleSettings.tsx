@@ -1,5 +1,5 @@
 import { Plus, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useRef, useState, type Ref } from 'react'
 import { ScheduleWindowBar } from '@/components/settings/ScheduleWindowBar'
 import { SettingsSection } from '@/components/settings/SettingsSection'
 import { TimeField } from '@/components/settings/TimeField'
@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { useI18n } from '@/lib/i18n-context'
-import { DAY_ORDER, formatDayRange, windowMinutes } from '@/lib/schedule'
+import { DAY_ORDER, formatDayRange, scheduleTargetKey, windowMinutes } from '@/lib/schedule'
 import { cmd, type AppState, type Day, type ScheduleWindow } from '@/lib/tauri'
 import { toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
@@ -21,18 +21,47 @@ const FALLBACK_WINDOW: ScheduleWindow = {
 
 type ScheduleSettingsProps = {
   state: AppState | null
+  targetSchedule: string | null
 }
 
 /** Settings › Schedule: a list of independent Online windows. */
-export function ScheduleSettings({ state }: ScheduleSettingsProps) {
+export function ScheduleSettings({ state, targetSchedule }: ScheduleSettingsProps) {
   const { t } = useI18n()
   const cfg = state?.config
   const [draft, setDraft] = useState<ScheduleWindow[] | null>(null)
+  const targetCard = useRef<HTMLElement>(null)
+  const revealedTarget = useRef(false)
   const enabled = !!cfg && !cfg.paused
 
   // Optimistic list: controls follow the draft while the core saves, so dragging a
   // window end never flashes back to the previous config.
   const windows = draft ?? cfg?.windows ?? [FALLBACK_WINDOW]
+  const targetIndex = cfg && targetSchedule !== null
+    ? windows.findIndex((window, index) => scheduleTargetKey(window, index) === targetSchedule)
+    : -1
+
+  useEffect(() => {
+    if (targetIndex < 0 || revealedTarget.current) return
+
+    // Wait for the section's scroll reset before positioning the card under the sticky header.
+    const frame = requestAnimationFrame(() => {
+      const card = targetCard.current
+      const main = card?.closest('main')
+      if (!card || !main) return
+
+      const headerHeight = main.querySelector<HTMLElement>(':scope > header')?.offsetHeight ?? 0
+      const top = card.getBoundingClientRect().top - main.getBoundingClientRect().top
+      main.scrollBy({ top: top - headerHeight - 16 })
+      card.focus({ preventScroll: true })
+      const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches
+      card.animate([{ borderColor: 'var(--ring)' }, {}], {
+        duration: 1200,
+        easing: reducedMotion ? 'steps(1, end)' : 'ease-out',
+      })
+      revealedTarget.current = true
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [targetIndex])
 
   const updateWindow = (
     index: number,
@@ -130,6 +159,7 @@ export function ScheduleSettings({ state }: ScheduleSettingsProps) {
           {windows.map((window, index) => (
             <ScheduleCard
               key={index}
+              ref={index === targetIndex ? targetCard : undefined}
               index={index}
               window={window}
               otherWindows={windows.filter((_, i) => i !== index)}
@@ -161,6 +191,7 @@ export function ScheduleSettings({ state }: ScheduleSettingsProps) {
 }
 
 type ScheduleCardProps = {
+  ref?: Ref<HTMLElement>
   index: number
   window: ScheduleWindow
   otherWindows: ScheduleWindow[]
@@ -172,6 +203,7 @@ type ScheduleCardProps = {
 
 /** One schedule block: its days, hours and draggable 24 h strip. */
 function ScheduleCard({
+  ref,
   index,
   window,
   otherWindows,
@@ -189,8 +221,10 @@ function ScheduleCard({
 
   return (
     <section
+      ref={ref}
+      tabIndex={-1}
       aria-labelledby={titleId}
-      className="grid gap-4 rounded-xl border border-border/70 bg-muted/20 p-4"
+      className="grid gap-4 rounded-xl border border-border/70 bg-muted/20 p-4 focus-visible:outline-2 focus-visible:outline-ring"
     >
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
         <h3

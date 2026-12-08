@@ -165,6 +165,14 @@
   }
 }
 
+.dashboard-scroll {
+  scrollbar-width: none;
+}
+
+.dashboard-scroll::-webkit-scrollbar {
+  display: none;
+}
+
 /* ==========================================================================
    Motion system
    --------------------------------------------------------------------------
@@ -264,6 +272,20 @@
   animation: status-swap-in 280ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
+.return-to-schedule {
+  grid-template-rows: 1fr;
+  transition: opacity 220ms ease-out, grid-template-rows 220ms ease-out;
+}
+
+.return-to-schedule[data-active="false"] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+
+html[data-suspended] .return-to-schedule {
+  transition: none;
+}
+
 .status-dot {
   width: 0.375rem;
   height: 0.375rem;
@@ -322,6 +344,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .return-to-schedule {
+    transition: none;
+  }
   .status-orb *,
   .status-swap,
   .status-dot--pulse,

@@ -63,6 +63,7 @@ export function Layout() {
   const [scrolled, setScrolled] = useState(false)
   const navItems = state?.config.devMode ? [...NAV_ITEMS, DEV_NAV_ITEM] : NAV_ITEMS
   const status = steamStatus(state)
+  const isDashboard = location.pathname === '/'
 
   // Only the module area scrolls, so the frosted header follows that container
   // (not window.scrollY, which stays at 0 inside the fixed app shell).
@@ -91,7 +92,11 @@ export function Layout() {
 
       <main
         ref={mainRef}
-        className="relative z-10 flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-gutter:stable]"
+        tabIndex={isDashboard ? 0 : undefined}
+        className={cn(
+          'relative z-10 flex min-h-0 flex-1 flex-col overflow-y-auto',
+          isDashboard ? 'dashboard-scroll' : '[scrollbar-gutter:stable]',
+        )}
       >
         <header
           className={cn(
