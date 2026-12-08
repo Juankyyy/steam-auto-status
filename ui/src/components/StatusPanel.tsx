@@ -63,10 +63,21 @@ export function StatusPanel({ state }: { state: AppState | null }) {
     }
   }, [suspended])
 
-  const countdownMs = state?.paused ? null : state?.nextTransition ? state.nextTransition.at - now : null
   const next = state?.nextTransition ?? null
   const cfg = state?.config ?? null
-  const manual = cfg?.manualPersona != null
+  const manualExpiresAt = cfg?.manualExpiresAt ?? null
+  // A hold whose expiry just passed counts as schedule again even before the core's
+  // next tick clears it; until then the countdown below would show a stale target.
+  const manual =
+    cfg?.manualPersona != null && (manualExpiresAt === null || manualExpiresAt > now)
+  // While a manual hold runs, the countdown targets its expiry (which the core still
+  // honours while paused); otherwise it targets the next scheduled change.
+  const countdownTarget = manual
+    ? manualExpiresAt
+    : !state?.paused
+      ? (next?.at ?? null)
+      : null
+  const countdownMs = countdownTarget !== null ? countdownTarget - now : null
   const { cardRef, contentRef } = useModeHeightTransition(manual, suspended)
   const orb = steamStatus(state)
   const label = statusText(state, t)
@@ -75,7 +86,9 @@ export function StatusPanel({ state }: { state: AppState | null }) {
   const nextLabel = !state
     ? '—'
     : manual
-      ? t('manual.scheduleOnHold')
+      ? manualExpiresAt !== null
+        ? t('manual.untilAt', { time: formatClockAt(manualExpiresAt, lang) })
+        : t('manual.scheduleOnHold')
       : next
         ? t('status.nextAt', {
             state: t(next.to === 'online' ? 'common.online' : 'common.invisible'),

@@ -28,6 +28,7 @@ use tauri::{
 };
 use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
 use tauri_plugin_clipboard_manager::ClipboardExt;
+#[cfg(not(windows))]
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
@@ -146,11 +147,96 @@ fn handle_core_message(app: &AppHandle, value: &Value) {
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_string();
-            let _ = app.notification().builder().title(title).body(body).show();
+            show_notification(app, &title, &body);
         }
         _ => {}
     }
 }
+
+/// Shows a toast notification. On Windows this goes through notify-rust directly with the
+/// app AUMID: the notification plugin omits `app_id` when the executable lives under
+/// `target\debug`/`target\release`, and notify-rust then falls back to the PowerShell
+/// AUMID, so dev builds would attribute the toast to Windows PowerShell.
+#[cfg(windows)]
+fn show_notification(app: &AppHandle, title: &str, body: &str) {
+    // Off the listener thread: the core emits `notify` while holding its state mutex,
+    // and a slow WinRT call must not stall state updates behind it.
+    let app = app.clone();
+    let title = title.to_owned();
+    let body = body.to_owned();
+    let identifier = app.config().identifier.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        let mut notification = notify_rust::Notification::new();
+        notification
+            .summary(&title)
+            .body(&body)
+            .app_id(&identifier);
+        if let Err(error) = notification.show() {
+            shell_log(&app, format!("Could not show the notification: {error}"));
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn show_notification(app: &AppHandle, title: &str, body: &str) {
+    let _ = app.notification().builder().title(title).body(body).show();
+}
+
+/// Registers this app's AppUserModelID under HKCU (name + icon) so Windows attributes
+/// toasts — live and in the notification center — to Steam Auto Status. The key is left
+/// in place on exit: historical toasts need it to keep their identity. Best effort: a
+/// failure is logged and startup continues (without the registration Windows may show
+/// no name/icon for the AUMID, or the toast send itself may fail).
+#[cfg(windows)]
+fn register_notification_identity(app: &AppHandle) {
+    let identifier = app.config().identifier.clone();
+    let display_name = app
+        .config()
+        .product_name
+        .clone()
+        .unwrap_or_else(|| "Steam Auto Status".to_string());
+
+    // Process-level identity (taskbar grouping). Best effort: the toast path passes the
+    // AUMID explicitly and does not depend on this call.
+    let wide: Vec<u16> = identifier.encode_utf16().chain(std::iter::once(0)).collect();
+    let hr = unsafe {
+        windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(wide.as_ptr())
+    };
+    if hr < 0 {
+        shell_log(app, format!("Could not set the process AppUserModelID (0x{hr:08X})"));
+    }
+
+    let register = || -> Result<(), String> {
+        let dir = app
+            .path()
+            .app_local_data_dir()
+            .map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let icon_path = dir.join("notification-icon.png");
+        std::fs::write(&icon_path, include_bytes!("../icons/128x128.png"))
+            .map_err(|e| e.to_string())?;
+        let icon_uri = icon_path.to_string_lossy().into_owned();
+
+        let key = windows_registry::CURRENT_USER
+            .create(format!(r"SOFTWARE\Classes\AppUserModelId\{identifier}"))
+            .map_err(|e| e.to_string())?;
+        key.set_string("DisplayName", &display_name)
+            .map_err(|e| e.to_string())?;
+        key.set_string("IconUri", &icon_uri)
+            .map_err(|e| e.to_string())?;
+        key.set_string("IconBackgroundColor", "0")
+            .map_err(|e| e.to_string())
+    };
+    if let Err(error) = register() {
+        shell_log(
+            app,
+            format!("Could not register the notification identity: {error}"),
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn register_notification_identity(_app: &AppHandle) {}
 
 /// Tray icon for a presence. The state is carried by the top-right dot of the mark:
 /// green when online, slate when invisible. The PNGs are the small-size variants of the
@@ -596,6 +682,9 @@ fn main() {
 
             let core = Core::new(handle.clone(), data_dir(&handle));
             app.manage(core.clone());
+            // Before the core starts emitting events (and thus notifications), register
+            // the AUMID Windows uses to attribute our toasts.
+            register_notification_identity(&handle);
             core.start();
             // The first state event may be emitted before the listener is fully wired; make
             // sure the tray reflects the initial state immediately.

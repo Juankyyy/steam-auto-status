@@ -52,6 +52,7 @@ pub struct Config {
     pub windows: Vec<ScheduleWindow>,
     pub paused: bool,
     pub manual_persona: Option<Persona>,
+    pub manual_expires_at: Option<i64>,
     pub start_with_windows: bool,
     pub notifications: bool,
     pub dev_mode: bool,
@@ -66,6 +67,7 @@ impl Default for Config {
             windows: vec![default_window()],
             paused: false,
             manual_persona: None,
+            manual_expires_at: None,
             start_with_windows: false,
             notifications: false,
             dev_mode: false,
@@ -112,6 +114,23 @@ pub fn load(data_dir: &Path) -> (Config, Vec<String>) {
     let manual_persona = parsed.get("manualPersona");
     config.manual_persona =
         manual_persona.and_then(|value| serde_json::from_value(value.clone()).ok());
+    let manual_expires = parsed.get("manualExpiresAt");
+    config.manual_expires_at = manual_expires
+        .and_then(|value| value.as_i64())
+        .filter(|expires| *expires > 0);
+    // The expiry only means something alongside a manual choice.
+    if config.manual_persona.is_none() {
+        config.manual_expires_at = None;
+    }
+    // A manual hold that expired while the app was closed must not come back to life.
+    let expired_manual = config
+        .manual_expires_at
+        .is_some_and(|expires| expires <= chrono::Local::now().timestamp_millis());
+    if expired_manual {
+        config.manual_persona = None;
+        config.manual_expires_at = None;
+        warnings.push("Expired manual presence cleared".into());
+    }
     // Persist the detected language on first run (or after an invalid value) so the
     // first-run choice is stable and visible in config.json. Also rewrite configs from the
     // old login version so the obsolete machineName field disappears, and configs that
@@ -135,6 +154,8 @@ pub fn load(data_dir: &Path) -> (Config, Vec<String>) {
         || persisted_background != Some(config.app_background.as_str())
         || persisted_windows != Some(&windows_value)
         || manual_persona.is_some_and(|value| !value.is_null() && config.manual_persona.is_none())
+        || manual_expires.is_some_and(|value| !value.is_null() && config.manual_expires_at.is_none())
+        || expired_manual
         || legacy_schedule
         || legacy_background.is_some()
         || legacy_spotlight
@@ -169,8 +190,9 @@ pub fn merge(base: &Config, overlay: &Value) -> Config {
     Config {
         windows: windows_field(base, overlay, &defaults.windows),
         paused: bool_field(base.paused, overlay, "paused"),
-        // Only the explicit manual-presence command can change this from the UI.
+        // Only the explicit manual-presence command (and its expiry) can change these.
         manual_persona: base.manual_persona,
+        manual_expires_at: base.manual_expires_at,
         start_with_windows: bool_field(base.start_with_windows, overlay, "startWithWindows"),
         notifications: bool_field(base.notifications, overlay, "notifications"),
         dev_mode: bool_field(base.dev_mode, overlay, "devMode"),

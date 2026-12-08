@@ -114,7 +114,10 @@ stdin/stdout.
     **Force:** se aplica aunque el horario esté pausado. Al expirar, vuelve a la presencia
     manual si está guardada, o al horario si está activo. **Control manual:** aplica la
     elección aunque el horario esté pausado, cancela cualquier cambio temporal y persiste
-    tras reiniciar. «Volver al horario» elimina la elección manual y reactiva el horario.
+    tras reiniciar. Caduca en la primera transición del horario que llevaría al estado
+    contrario (una transición de acuerdo no la cancela); si el horario no tiene tal
+    transición, se mantiene hasta que el usuario vuelva. Editar los horarios recalcula
+    la caducidad. «Volver al horario» elimina la elección manual y reactiva el horario.
 7. Log con marca de hora en `logs/status.log`; rotación si crece demasiado.
 8. **Limpieza de restos antiguos:** si existen `auth.json`, `profile.json` o `steam-data/`,
    el estado expone `legacyDataPresent`. El comando `deleteLegacyData` (solo con confirmación
@@ -164,8 +167,9 @@ mantiene la ventana de lunes a viernes y añade el fin de semana sin tocar el pr
   `setManualPresence`, `forceState`, `clearForce`, `pause`, `resume`, `reapply`, `deleteLegacyData`,
   `getLogTail`, `clearLog`.
 - `setManualPresence` recibe `{ state: "online" | "invisible" | null }`; `null` vuelve al
-  horario. El estado incluye `config.manualPersona` y emite `nextTransition: null` durante
-  el control manual. Si el comando falla, la invocación también devuelve el error.
+  horario. El estado incluye `config.manualPersona` y `config.manualExpiresAt` (instante
+  en ms de la caducidad o `null`) y emite `nextTransition: null` durante el control
+  manual. Si el comando falla, la invocación también devuelve el error.
 - Respuestas: `{ "type":"res", "result":{} }` o `{ "type":"res", "error":"…" }` (evento
   `sidecar-message`).
 - Eventos: `{ "type":"event", "event":"state|log|logsCleared|configChanged|notify",
@@ -200,7 +204,15 @@ mantiene la ventana de lunes a viernes y añade el fin de semana sin tocar el pr
 - **Instancia única** (`tauri-plugin-single-instance`): abrir dos veces solo enfoca la
   existente (evita dos núcleos enviando comandos y temporizadores duplicados).
 - **Autostart** (`tauri-plugin-autostart`): registro Run con `--hidden`.
-- **Notificaciones** (`tauri-plugin-notification`): toast al cambiar de estado (toggle).
+- **Notificaciones** (`tauri-plugin-notification`): toast al cambiar de estado (toggle),
+  salvo cuando el cambio viene del control manual (`setManualPresence`, incluido
+  «Volver al horario»), que se aplica en silencio.
+  En Windows el shell registra al arrancar su AppUserModelID en
+  `HKCU\Software\Classes\AppUserModelId\<identifier>` (DisplayName/icono, icono incrustado
+  en `app_local_data_dir`) y envía el toast con `notify-rust` pasando ese AUMID: el plugin
+  omite `app_id` si el ejecutable está en `target\debug`/`target\release` y Windows
+  atribuiría el aviso a PowerShell. La clave se deja tras salir (las notificaciones del
+  Centro la necesitan para conservar nombre e icono).
 - **Ajustes de sistema** (`tauri-plugin-opener` + `tauri-plugin-clipboard-manager`):
   comandos `open_data_folder` (abre la carpeta de datos en el Explorador), `open_steam`
   (`steam://open/main` con `ShellExecuteW`, abre o enfoca el cliente), `open_url` (enlaces
@@ -250,9 +262,11 @@ no cabe en la ventana, el panel se puede desplazar con la barra oculta.
    mientras Steam inicia, un aviso informativo. Si el último comando falló, un aviso con
    botón **Reaplicar ahora**.
 3. **Control manual**: tarjeta debajo del estado con **Ponerme online** y **Ponerme
-   invisible**, deshabilitados si Steam está cerrado o iniciándose. Si hay una elección
-   guardada, el estado muestra «Horario en espera» en lugar de la cuenta atrás y aparece
-   el botón flotante **Volver al horario** en la esquina inferior derecha del panel,
+   invisible**, deshabilitados si Steam está cerrado o iniciándose. La elección caduca
+   en la primera transición del horario que llevaría al estado contrario: si hay
+   caducidad, el estado muestra «Manual hasta las …» y la cuenta atrás hasta ese
+   instante (si no la hay, «Horario en espera») y aparece el botón flotante **Volver
+   al horario** en la esquina inferior derecha del panel,
     incluso con Steam cerrado. Al confirmarse la vuelta al horario, el botón se
      desvanece y la información del horario reaparece. La tarjeta de estado y el
      espacio del botón cambian de altura suavemente en ambos sentidos, salvo si
@@ -380,6 +394,7 @@ Ejemplo de `config.json`:
   ],
   "paused": false,
   "manualPersona": null,
+  "manualExpiresAt": null,
   "startWithWindows": false,
   "notifications": false,
   "devMode": false,
@@ -424,7 +439,11 @@ antiguas, con valores no válidos o sin el campo reciben `"full"` al arrancar (e
 `cardBackground` se lee una vez para conservar el modo de la primera iteración).
 
 `manualPersona` guarda `"online"`, `"invisible"` o `null`. Si falta o no es válido,
-se usa `null` y el horario conserva su comportamiento habitual.
+se usa `null` y el horario conserva su comportamiento habitual. `manualExpiresAt`
+guarda el instante (ms epoch) en que caduca el control manual, o `null` si no hay
+transición contraria calculable. Solo lo cambian el comando `setManualPresence`, la
+edición de los horarios (que lo recalcula) y la propia caducidad; una caducidad ya
+pasada al cargar se limpia al arrancar.
 
 ### 4.7 Empaquetado
 
@@ -529,7 +548,10 @@ con Invisible. Paleta: `#132337` (fondo), `#64C4FD`, `#4DD4A0`, `#6C819E`.
 2. En Control manual, pulsar «Ponerme online» y pedir a un amigo (o cuenta alt) que
    confirme que apareces Conectado; luego pulsar «Ponerme invisible» y confirmar que
    dejas de aparecer Conectado. Reiniciar la app con la elección activa, comprobar que se
-   conserva y pulsar «Volver al horario» para recuperar la cuenta atrás. Si otra sesión
+   conserva y pulsar «Volver al horario» para recuperar la cuenta atrás. Con una franja
+   que cambie pronto, elegir el estado contrario al horario, comprobar que la tarjeta
+   muestra «Manual hasta las …» con su cuenta atrás y que, al llegar esa transición,
+   vuelve a Automático y manda el horario. Si otra sesión
    está Online, ciérrala para aislar la prueba.
 3. Cerrar Steam y comprobar que el panel pasa a «Steam cerrado» y que no se envía nada.
    Volver a abrirlo: tras unos segundos debe aplicar el estado deseado (reintentos a 10/40/90

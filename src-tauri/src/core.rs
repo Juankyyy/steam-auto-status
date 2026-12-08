@@ -133,7 +133,7 @@ impl Core {
             "Steam client is not running"
         });
         // apply_persona also warns once (and notifies, if enabled) when Steam is closed.
-        self.apply_persona(true, false);
+        self.apply_persona(true, false, true);
         {
             let inner = self.lock();
             self.push_state(&inner);
@@ -207,7 +207,7 @@ impl Core {
     fn build_state(&self, inner: &Inner) -> Value {
         let now = Local::now();
         let now_ms = now.timestamp_millis();
-        let manual = inner.config.manual_persona.is_some();
+        let manual = active_manual_persona(&inner.config, now_ms).is_some();
         let next = if manual {
             None
         } else {
@@ -286,8 +286,15 @@ impl Core {
     ///
     /// `force_apply` repeats the command even when it matches the last one sent (startup,
     /// resume, manual reapply); `ignore_pause` lets an explicit user action run while the
-    /// automatic schedule is paused.
-    fn apply_persona_locked(&self, inner: &mut Inner, force_apply: bool, ignore_pause: bool) {
+    /// automatic schedule is paused; `notify` gates the toast on a presence change (the
+    /// manual-control commands pass `false`: the user is looking at the change already).
+    fn apply_persona_locked(
+        &self,
+        inner: &mut Inner,
+        force_apply: bool,
+        ignore_pause: bool,
+        notify: bool,
+    ) {
         let Some(wanted) = target_persona(inner, Local::now(), ignore_pause) else {
             return;
         };
@@ -308,12 +315,16 @@ impl Core {
             inner.last_applied_at = None;
             inner.last_apply_error = None;
             if inner.last_missing_persona != Some(wanted) {
-                inner.last_missing_persona = Some(wanted);
+                // A silent (manual) apply must neither toast nor consume the dedup slot:
+                // the next automatic evaluation still warns once about the missing client.
+                if notify {
+                    inner.last_missing_persona = Some(wanted);
+                }
                 self.log(&format!(
                     "Steam client is not running; cannot apply {}",
                     wanted.label().to_lowercase()
                 ));
-                if inner.config.notifications {
+                if notify && inner.config.notifications {
                     self.emit_event(
                         "notify",
                         json!({
@@ -334,7 +345,7 @@ impl Core {
             return;
         };
         if latest_wanted != wanted {
-            self.apply_persona_locked(inner, force_apply, ignore_pause);
+            self.apply_persona_locked(inner, force_apply, ignore_pause, notify);
             return;
         }
 
@@ -353,7 +364,11 @@ impl Core {
                     "Presence → {} (local Steam client)",
                     wanted.label()
                 ));
-                if inner.config.notifications && previous.is_some() && previous != Some(wanted) {
+                if notify
+                    && inner.config.notifications
+                    && previous.is_some()
+                    && previous != Some(wanted)
+                {
                     let key = if wanted == Persona::Online {
                         "nowOnline"
                     } else {
@@ -381,9 +396,9 @@ impl Core {
         }
     }
 
-    fn apply_persona(&self, force_apply: bool, ignore_pause: bool) {
+    fn apply_persona(&self, force_apply: bool, ignore_pause: bool, notify: bool) {
         let mut inner = self.lock();
-        self.apply_persona_locked(&mut inner, force_apply, ignore_pause);
+        self.apply_persona_locked(&mut inner, force_apply, ignore_pause, notify);
     }
 
     // ---------------------------------------------------------------- timers
@@ -447,7 +462,7 @@ impl Core {
         }
 
         inner.steam_start_attempt += 1;
-        self.apply_persona_locked(&mut inner, true, false);
+        self.apply_persona_locked(&mut inner, true, false, true);
         // The first attempt is enough for the UI: the retries below stay in the background
         // so the panel does not say "starting" for a minute and a half after Steam is usable.
         if inner.steam_starting {
@@ -476,8 +491,22 @@ impl Core {
                 inner.force = None;
             }
         }
+        // A manual hold expires on its own at the contrary schedule transition; clearing
+        // and persisting it here hands control back to the schedule on this same tick.
+        if inner.config.manual_persona.is_some() {
+            if let Some(expires_at) = inner.config.manual_expires_at {
+                if now_ms() >= expires_at {
+                    inner.config.manual_persona = None;
+                    inner.config.manual_expires_at = None;
+                    if let Err(error) = config::save(&self.data_dir, &inner.config) {
+                        self.log(&format!("Could not save config.json: {error}"));
+                    }
+                    self.log("Manual presence expired; following the schedule");
+                }
+            }
+        }
         if inner.steam_running {
-            self.apply_persona_locked(&mut inner, false, false);
+            self.apply_persona_locked(&mut inner, false, false, true);
         }
         self.push_state(&inner);
     }
@@ -522,6 +551,8 @@ impl Core {
 
         let mut next = inner.config.clone();
         next.manual_persona = persona;
+        next.manual_expires_at =
+            persona.and_then(|state| manual_expiry(Local::now(), &next, state));
         if persona.is_none() {
             next.paused = false;
         }
@@ -537,7 +568,8 @@ impl Core {
         } else {
             self.log("Manual presence ended; following the schedule");
         }
-        self.apply_persona_locked(&mut inner, true, false);
+        // Manual control (including "return to schedule"): apply silently, no toast.
+        self.apply_persona_locked(&mut inner, true, false, false);
         self.emit_event("configChanged", to_value(&inner.config));
         self.push_state(&inner);
         Ok(self.build_state(&inner))
@@ -547,10 +579,27 @@ impl Core {
         let mut inner = self.lock();
         let was_paused = inner.config.paused;
         let next = config::merge(&inner.config, &params);
-        let schedule_changed = next.windows != inner.config.windows || next.paused != was_paused;
+        let windows_changed = next.windows != inner.config.windows;
+        let schedule_changed = windows_changed || next.paused != was_paused;
         let pausing = next.paused && !was_paused;
         let resuming = !next.paused && was_paused;
+        let now = Local::now();
         inner.config = next;
+        // A manual hold is defined by the schedule, so editing it re-anchors the expiry.
+        // A hold that already expired (but whose tick has not run yet) must stay cleared:
+        // recomputing from the raw persona would resurrect it with a fresh expiry.
+        if inner.config.manual_persona.is_some() {
+            match active_manual_persona(&inner.config, now.timestamp_millis()) {
+                Some(manual) if windows_changed => {
+                    inner.config.manual_expires_at = manual_expiry(now, &inner.config, manual);
+                }
+                Some(_) => {}
+                None => {
+                    inner.config.manual_persona = None;
+                    inner.config.manual_expires_at = None;
+                }
+            }
+        }
         if pausing {
             inner.force = None;
         }
@@ -559,7 +608,7 @@ impl Core {
         }
         let config = inner.config.clone();
         if schedule_changed {
-            self.apply_persona_locked(&mut inner, resuming, false);
+            self.apply_persona_locked(&mut inner, resuming, false, true);
         }
         self.emit_event("configChanged", to_value(&config));
         self.push_state(&inner);
@@ -587,7 +636,7 @@ impl Core {
             "Temporary override: {} for {minutes} min",
             persona.label()
         ));
-        self.apply_persona_locked(&mut inner, true, false);
+        self.apply_persona_locked(&mut inner, true, false, true);
         self.push_state(&inner);
         let state = self.build_state(&inner);
         self.respond(Ok(state));
@@ -597,7 +646,7 @@ impl Core {
         let mut inner = self.lock();
         inner.force = None;
         self.log("Temporary override cancelled");
-        self.apply_persona_locked(&mut inner, false, false);
+        self.apply_persona_locked(&mut inner, false, false, true);
         self.push_state(&inner);
         let state = self.build_state(&inner);
         self.respond(Ok(state));
@@ -611,7 +660,7 @@ impl Core {
             self.log(&format!("Could not save config.json: {error}"));
         }
         self.log("Automation paused");
-        self.apply_persona_locked(&mut inner, false, false);
+        self.apply_persona_locked(&mut inner, false, false, true);
         self.emit_event("configChanged", to_value(&inner.config));
         self.push_state(&inner);
         self.respond(Ok(to_value(&inner.config)));
@@ -624,7 +673,7 @@ impl Core {
             self.log(&format!("Could not save config.json: {error}"));
         }
         self.log("Automation resumed");
-        self.apply_persona_locked(&mut inner, true, false);
+        self.apply_persona_locked(&mut inner, true, false, true);
         self.emit_event("configChanged", to_value(&inner.config));
         self.push_state(&inner);
         self.respond(Ok(to_value(&inner.config)));
@@ -634,7 +683,7 @@ impl Core {
         let mut inner = self.lock();
         self.log("Manual reapply requested");
         // Explicit user action: runs even while the automatic schedule is paused.
-        self.apply_persona_locked(&mut inner, true, true);
+        self.apply_persona_locked(&mut inner, true, true, true);
         self.push_state(&inner);
         self.respond(Ok(json!({ "started": true })));
     }
@@ -697,12 +746,38 @@ fn to_value<T: serde::Serialize>(value: &T) -> Value {
     serde_json::to_value(value).unwrap_or(Value::Null)
 }
 
+/// The manual choice still in force at `now_ms` (an expired hold no longer counts,
+/// even in the window before the next tick clears it from the config).
+fn active_manual_persona(config: &Config, now_ms: i64) -> Option<Persona> {
+    config.manual_persona.filter(|_| {
+        config
+            .manual_expires_at
+            .map_or(true, |expires| now_ms < expires)
+    })
+}
+
+/// When a manual hold expires: the first future schedule transition whose target is the
+/// opposite of the manual state. A transition that merely agrees with the hold (the
+/// schedule catching up to it) does not end it. `None` when the schedule never flips to
+/// the opposite state (no windows, or coverage of every day).
+fn manual_expiry(now: DateTime<Local>, config: &Config, manual: Persona) -> Option<i64> {
+    let (first_at, first_to) = schedule::next_transition(now, config)?;
+    if first_to != manual {
+        return Some(first_at);
+    }
+    // Candidates in `next_transition` are strictly after `now`, so asking again from the
+    // first transition finds the following flip, which alternates back to the opposite.
+    let after_first = local_dt(first_at);
+    schedule::next_transition(after_first, config).map(|(at, _)| at)
+}
+
 fn target_persona(inner: &Inner, now: DateTime<Local>, ignore_pause: bool) -> Option<Persona> {
+    let now_ms = now.timestamp_millis();
     inner
         .force
-        .filter(|force| now.timestamp_millis() < force.until)
+        .filter(|force| now_ms < force.until)
         .map(|force| force.persona)
-        .or(inner.config.manual_persona)
+        .or_else(|| active_manual_persona(&inner.config, now_ms))
         .or_else(|| {
             (ignore_pause || !inner.config.paused).then(|| {
                 if schedule::in_window_at(now, &inner.config) {
@@ -717,6 +792,39 @@ fn target_persona(inner: &Inner, now: DateTime<Local>, ignore_pause: bool) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::ScheduleWindow;
+
+    fn local_at(year: i32, month: u32, day: u32, hour: u32, minute: u32) -> DateTime<Local> {
+        match Local.with_ymd_and_hms(year, month, day, hour, minute, 0) {
+            LocalResult::Single(datetime) => datetime,
+            LocalResult::Ambiguous(first, _) => first,
+            LocalResult::None => panic!("nonexistent local time in test"),
+        }
+    }
+
+    fn ms(year: i32, month: u32, day: u32, hour: u32, minute: u32) -> i64 {
+        local_at(year, month, day, hour, minute).timestamp_millis()
+    }
+
+    fn window(days: &[&str], from: &str, until: &str) -> ScheduleWindow {
+        ScheduleWindow {
+            days: days.iter().map(|day| day.to_string()).collect(),
+            all_day: false,
+            from: from.into(),
+            until: until.into(),
+        }
+    }
+
+    fn weekday_config() -> Config {
+        Config {
+            windows: vec![window(
+                &["mon", "tue", "wed", "thu", "fri"],
+                "17:30",
+                "01:25",
+            )],
+            ..Config::default()
+        }
+    }
 
     #[test]
     fn temporary_override_falls_back_to_manual_presence_even_while_paused() {
@@ -735,6 +843,83 @@ mod tests {
         assert_eq!(target_persona(&inner, later, false), Some(Persona::Online));
         inner.config.manual_persona = None;
         assert_eq!(target_persona(&inner, later, false), None);
+    }
+
+    #[test]
+    fn manual_expiry_waits_for_the_contrary_transition() {
+        let config = weekday_config();
+        // Monday noon, manual Online: the schedule first flips to Online at 17:30
+        // (agreement, not expiry); the hold ends at the contrary flip, Tuesday 01:25.
+        assert_eq!(
+            manual_expiry(local_at(2026, 12, 7, 12, 0), &config, Persona::Online),
+            Some(ms(2026, 12, 8, 1, 25))
+        );
+        // Inside the window, manual Online: the very next flip is already contrary.
+        assert_eq!(
+            manual_expiry(local_at(2026, 12, 7, 18, 0), &config, Persona::Online),
+            Some(ms(2026, 12, 8, 1, 25))
+        );
+        // Inside the window, manual Invisible: the schedule agrees at Tuesday 01:25,
+        // so the hold runs to the contrary flip on Tuesday evening.
+        assert_eq!(
+            manual_expiry(local_at(2026, 12, 7, 18, 0), &config, Persona::Invisible),
+            Some(ms(2026, 12, 8, 17, 30))
+        );
+    }
+
+    #[test]
+    fn manual_expiry_is_none_without_a_contrary_transition() {
+        let empty = Config {
+            windows: vec![],
+            ..Config::default()
+        };
+        assert_eq!(
+            manual_expiry(local_at(2026, 12, 7, 12, 0), &empty, Persona::Online),
+            None
+        );
+
+        let always_online = Config {
+            windows: vec![ScheduleWindow {
+                days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+                    .iter()
+                    .map(|day| day.to_string())
+                    .collect(),
+                all_day: true,
+                from: "17:30".into(),
+                until: "01:25".into(),
+            }],
+            ..Config::default()
+        };
+        assert_eq!(
+            manual_expiry(local_at(2026, 12, 7, 12, 0), &always_online, Persona::Invisible),
+            None
+        );
+    }
+
+    #[test]
+    fn expired_manual_presence_no_longer_overrides_the_schedule() {
+        let now = local_at(2026, 12, 7, 12, 0);
+        let mut inner = Inner::new(Config {
+            windows: weekday_config().windows,
+            manual_persona: Some(Persona::Online),
+            manual_expires_at: Some(now.timestamp_millis()),
+            ..Config::default()
+        });
+        // The boundary itself is already expired; one millisecond earlier it still held.
+        // (This is the check that stops a schedule edit at the expiry instant from
+        // resurrecting the hold with a freshly recomputed expiry.)
+        assert_eq!(
+            active_manual_persona(&inner.config, now.timestamp_millis()),
+            None
+        );
+        assert_eq!(
+            active_manual_persona(&inner.config, now.timestamp_millis() - 1),
+            Some(Persona::Online)
+        );
+        // Monday noon is outside the window: the expired hold falls back to the schedule.
+        assert_eq!(target_persona(&inner, now, false), Some(Persona::Invisible));
+        inner.config.manual_expires_at = Some(now.timestamp_millis() + 1);
+        assert_eq!(target_persona(&inner, now, false), Some(Persona::Online));
     }
 }
 

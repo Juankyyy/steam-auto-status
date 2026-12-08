@@ -54,10 +54,10 @@ status. No second session, no credentials, and nothing to remember before work o
   If a command fails, the dashboard offers **Reapply now**; you can also resend the status
   from **Settings › Steam client** after changing it by hand.
 - **Manual control**: Choose **Set me online** or **Set me invisible** below the main status
-  card. The choice survives app restarts and holds the schedule until you select
-  the floating **Return to schedule** button. The dashboard transitions back to the
-  schedule display once the app confirms the change, smoothly resizing as the button
-  appears or disappears.
+  card. The choice survives app restarts; it expires at the next schedule flip to the
+  opposite state (the card shows when, with a countdown) or when you select the floating
+  **Return to schedule** button. The dashboard transitions back to the schedule display
+  once the app confirms the change, smoothly resizing as the button appears or disappears.
 - **Countdown your way**: choose whether the dashboard countdown shows hours, hours and
   minutes, or hours, minutes and seconds (default), in **Settings › Appearance**.
 - **Dot-grid app background**: every tab sits on a fixed dot grid whose active dots light up

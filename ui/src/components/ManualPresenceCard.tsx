@@ -1,8 +1,10 @@
 import { Check, Eye, EyeOff, RotateCcw } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card'
+import { useAppSuspended } from '@/lib/app-suspended'
+import { formatClockAt } from '@/lib/i18n'
 import { useI18n } from '@/lib/i18n-context'
 import { cmd, type AppState, type Persona } from '@/lib/tauri'
 
@@ -24,11 +26,28 @@ const options = [
 ] as const
 
 export function ManualPresenceCard({ state }: { state: AppState | null }) {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
+  const suspended = useAppSuspended()
   const heading = useRef<HTMLHeadingElement>(null)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<'presence' | 'schedule' | null>(null)
-  const manual = state?.config.manualPersona ?? null
+  const [now, setNow] = useState(() => Date.now())
+  const manualExpiresAt = state?.config.manualExpiresAt ?? null
+  // Tick only while a hold with expiry is running, so this card drops the manual mode
+  // when it expires instead of waiting for the core's next state push (the status card
+  // already follows the same local clock). A suspended window keeps the timer off.
+  useEffect(() => {
+    if (suspended || manualExpiresAt === null) return
+    const tick = () => setNow(Date.now())
+    tick()
+    const interval = setInterval(tick, 1000)
+    return () => clearInterval(interval)
+  }, [suspended, manualExpiresAt])
+  const manualPersona = state?.config.manualPersona ?? null
+  const manual =
+    manualPersona !== null && (manualExpiresAt === null || manualExpiresAt > now)
+      ? manualPersona
+      : null
   const ready = state?.steamRunning && !state.steamStarting
   const mode = state?.forced
     ? 'manual.temporary'
@@ -113,6 +132,11 @@ export function ManualPresenceCard({ state }: { state: AppState | null }) {
               )
             })}
           </div>
+          {manual && !state?.forced && manualExpiresAt !== null && (
+            <p className="mt-2 text-xs text-muted-foreground">
+              {t('manual.holdUntil', { time: formatClockAt(manualExpiresAt, lang) })}
+            </p>
+          )}
           {error === 'presence' && (
             <p role="alert" className="mt-2 text-sm text-destructive">
               {t('manual.error')}

@@ -23,6 +23,8 @@ export interface Config {
   windows: ScheduleWindow[]
   paused: boolean
   manualPersona: Persona | null
+  /** When the manual hold expires (next contrary schedule transition), or null. */
+  manualExpiresAt: number | null
   startWithWindows: boolean
   notifications: boolean
   devMode: boolean
