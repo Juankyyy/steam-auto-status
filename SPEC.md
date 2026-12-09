@@ -204,7 +204,15 @@ mantiene la ventana de lunes a viernes y añade el fin de semana sin tocar el pr
   que reiniciar; un fallo del núcleo sería un fallo de la app.
 - **Instancia única** (`tauri-plugin-single-instance`): abrir dos veces solo enfoca la
   existente (evita dos núcleos enviando comandos y temporizadores duplicados).
-- **Autostart** (`tauri-plugin-autostart`): registro Run con `--hidden`.
+- **Autostart** (`tauri-plugin-autostart`): registro Run con `--hidden`. La preferencia
+  vive en `config.json` (`startWithWindows`) y al arrancar (solo en builds release) el
+  shell la reconcilia con el registro: si está activada y la entrada falta o apunta a
+  otro ejecutable, la re-registra. Esto cubre las actualizaciones, donde el flujo de
+  actualización de NSIS borra la entrada de Run al desinstalar la versión anterior
+  mientras la preferencia sobrevive en Documentos; si la entrada existe y apunta al
+  ejecutable actual, no se toca, y si el usuario desactivó el inicio desde el
+  Administrador de tareas de Windows (queda registrado en `StartupApproved\Run`),
+  tampoco se re-registra aunque una actualización haya borrado la entrada.
 - **Notificaciones** (`tauri-plugin-notification`): toast al cambiar de estado (toggle),
   salvo cuando el cambio viene del control manual (`setManualPresence`, incluido
   «Volver al horario»), que se aplica en silencio. Sus reintentos también son silenciosos

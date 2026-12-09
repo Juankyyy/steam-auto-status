@@ -467,6 +467,121 @@ fn set_autostart(app: AppHandle, enable: bool) -> Result<(), String> {
     }
 }
 
+/// True when the stored command launches exactly this executable: the path must appear
+/// at the start of the command (optionally quoted) and be followed by the end of the
+/// string, a closing quote or a space before `--hidden`. This rejects both stale
+/// lookalikes (`steam-auto-status.exe.old`) and commands that merely pass the install
+/// path as an argument to another program. An empty `exe_path` never matches, so the
+/// caller falls back to re-registering.
+#[cfg_attr(debug_assertions, allow(dead_code))]
+fn command_launches_exe(command: &str, exe_path: &str) -> bool {
+    if exe_path.is_empty() {
+        return false;
+    }
+    let command = command.to_lowercase();
+    let exe_path = exe_path.to_lowercase();
+    command.match_indices(&exe_path).any(|(start, matched)| {
+        let before_ok = command[..start].chars().last().is_none_or(|c| c == '"');
+        let after_ok = command[start + matched.len()..]
+            .chars()
+            .next()
+            .is_none_or(|c| c == '"' || c == ' ');
+        before_ok && after_ok
+    })
+}
+
+/// Task Manager keeps its own enable/disable state in `StartupApproved\Run`: first
+/// byte 0x02 = enabled, 0x03 = disabled (followed by a timestamp). Only an explicit
+/// 0x03 counts as a user disable that reconciliation must respect.
+#[cfg_attr(debug_assertions, allow(dead_code))]
+fn task_manager_disabled(approved: Option<&[u8]>) -> bool {
+    approved.is_some_and(|bytes| bytes.first() == Some(&0x03))
+}
+
+/// Pure decision for startup reconciliation: the stored `Run` command is re-registered
+/// when the user wants autostart but the entry is missing or points at another
+/// executable (the NSIS uninstaller deletes the entry on upgrades, and a moved install
+/// leaves a stale path). A stored command that already launches the current executable
+/// is left untouched, and a disable applied in Task Manager is respected even when the
+/// upgrade deleted the entry (`enable()` would also overwrite `StartupApproved`).
+/// Only called from the release-only reconciliation; debug builds exercise it via tests.
+#[cfg_attr(debug_assertions, allow(dead_code))]
+fn autostart_needs_reregister(
+    want_enabled: bool,
+    stored: Option<&str>,
+    exe_path: &str,
+    tm_disabled: bool,
+) -> bool {
+    if !want_enabled || tm_disabled {
+        return false;
+    }
+    match stored {
+        None => true,
+        Some(command) => !command_launches_exe(command, exe_path),
+    }
+}
+
+/// Current `Run` command for this app on Windows, if registered.
+#[cfg(all(windows, not(debug_assertions)))]
+fn stored_autostart_command(app_name: &str) -> Option<String> {
+    let key = windows_registry::CURRENT_USER
+        .open(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run")
+        .ok()?;
+    key.get_string(app_name).ok()
+}
+
+/// Task Manager approval bytes for this app on Windows, if present.
+#[cfg(all(windows, not(debug_assertions)))]
+fn stored_startup_approved(app_name: &str) -> Option<Vec<u8>> {
+    let key = windows_registry::CURRENT_USER
+        .open(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run")
+        .ok()?;
+    let value = key.get_value(app_name).ok()?;
+    Some(value.as_ref().to_owned())
+}
+
+/// Re-applies the saved autostart preference at startup (release builds only, so a
+/// `tauri dev` launch never registers the debug executable): the NSIS upgrade flow
+/// deletes the `Run` entry while the preference in config.json survives, so without
+/// this the app would show autostart on yet never launch with Windows.
+fn reconcile_autostart(app: &AppHandle, want_enabled: bool) {
+    #[cfg(not(debug_assertions))]
+    {
+        let exe_path = std::env::current_exe()
+            .map(|path| path.display().to_string())
+            .unwrap_or_default();
+        #[cfg(windows)]
+        let (stored, approved) = {
+            let app_name = app
+                .config()
+                .product_name
+                .clone()
+                .unwrap_or_else(|| app.package_info().name.clone());
+            (
+                stored_autostart_command(&app_name),
+                stored_startup_approved(&app_name),
+            )
+        };
+        #[cfg(not(windows))]
+        let (stored, approved): (Option<String>, Option<Vec<u8>>) = (None, None);
+        let tm_disabled = task_manager_disabled(approved.as_deref());
+        if autostart_needs_reregister(want_enabled, stored.as_deref(), &exe_path, tm_disabled) {
+            match app.autolaunch().enable() {
+                Ok(()) => shell_log(
+                    app,
+                    "Re-registered the Windows autostart entry (missing or outdated)".into(),
+                ),
+                Err(error) => shell_log(
+                    app,
+                    format!("Could not re-register the Windows autostart entry: {error}"),
+                ),
+            }
+        }
+    }
+    #[cfg(debug_assertions)]
+    let _ = (app, want_enabled);
+}
+
 /// Opens the app data folder (config, logs) in the system file manager.
 #[tauri::command]
 fn open_data_folder(app: AppHandle) -> Result<(), String> {
@@ -678,10 +793,19 @@ fn main() {
                 }
             });
 
-            build_tray(&handle)?;
-
             let core = Core::new(handle.clone(), data_dir(&handle));
             app.manage(core.clone());
+            // Re-apply the saved autostart preference before the tray reads the real
+            // registration state: an upgrade may have deleted the Run entry.
+            let want_autostart = core
+                .snapshot()
+                .get("config")
+                .and_then(|c| c.get("startWithWindows"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            reconcile_autostart(&handle, want_autostart);
+
+            build_tray(&handle)?;
             // Before the core starts emitting events (and thus notifications), register
             // the AUMID Windows uses to attribute our toasts.
             register_notification_identity(&handle);
@@ -712,4 +836,92 @@ fn main() {
             }
             let _ = app;
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{autostart_needs_reregister, command_launches_exe, task_manager_disabled};
+
+    const CURRENT: &str = r"C:\Users\Juanky\AppData\Local\Steam Auto Status\steam-auto-status.exe";
+
+    #[test]
+    fn autostart_reregisters_when_missing() {
+        assert!(autostart_needs_reregister(true, None, CURRENT, false));
+    }
+
+    #[test]
+    fn autostart_keeps_entry_pointing_at_current_exe() {
+        let stored = format!("{CURRENT} --hidden");
+        assert!(!autostart_needs_reregister(true, Some(&stored), CURRENT, false));
+        let quoted = format!("\"{CURRENT}\" --hidden");
+        assert!(!autostart_needs_reregister(true, Some(&quoted), CURRENT, false));
+        let bare = CURRENT.to_string();
+        assert!(!autostart_needs_reregister(true, Some(&bare), CURRENT, false));
+        let other_case = format!("{} --hidden", CURRENT.to_uppercase());
+        assert!(!autostart_needs_reregister(
+            true,
+            Some(&other_case),
+            CURRENT,
+            false
+        ));
+    }
+
+    #[test]
+    fn autostart_reregisters_when_entry_points_elsewhere() {
+        let stale = r"C:\Old Folder\steam-auto-status.exe --hidden";
+        assert!(autostart_needs_reregister(true, Some(stale), CURRENT, false));
+    }
+
+    #[test]
+    fn autostart_rejects_lookalike_paths() {
+        // Same path with a suffix is a different executable.
+        let renamed = format!("{CURRENT}.old --hidden");
+        assert!(autostart_needs_reregister(
+            true,
+            Some(&renamed),
+            CURRENT,
+            false
+        ));
+        // The install path passed as an argument to another program does not count.
+        let wrapper = format!(r"C:\Tools\launcher.exe {CURRENT} --hidden");
+        assert!(autostart_needs_reregister(
+            true,
+            Some(&wrapper),
+            CURRENT,
+            false
+        ));
+        assert!(!command_launches_exe(&renamed, CURRENT));
+        assert!(!command_launches_exe(&wrapper, CURRENT));
+        assert!(command_launches_exe(&format!("\"{CURRENT}\" --hidden"), CURRENT));
+        // An unknown current path falls back to re-registering.
+        assert!(!command_launches_exe(CURRENT, ""));
+        assert!(autostart_needs_reregister(true, Some(CURRENT), "", false));
+    }
+
+    #[test]
+    fn autostart_never_reregisters_when_preference_is_off() {
+        assert!(!autostart_needs_reregister(false, None, CURRENT, false));
+        assert!(!autostart_needs_reregister(
+            false,
+            Some(r"C:\Old Folder\steam-auto-status.exe --hidden"),
+            CURRENT,
+            false
+        ));
+    }
+
+    #[test]
+    fn autostart_respects_task_manager_disable() {
+        assert!(task_manager_disabled(Some(&[0x03, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])));
+        assert!(!task_manager_disabled(Some(&[0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])));
+        assert!(!task_manager_disabled(None));
+        assert!(!task_manager_disabled(Some(&[])));
+        // Even with the entry deleted by an upgrade, a Task Manager disable wins.
+        assert!(!autostart_needs_reregister(true, None, CURRENT, true));
+        assert!(!autostart_needs_reregister(
+            true,
+            Some(r"C:\Old Folder\steam-auto-status.exe --hidden"),
+            CURRENT,
+            true
+        ));
+    }
 }
