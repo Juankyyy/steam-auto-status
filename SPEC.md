@@ -212,7 +212,12 @@ mantiene la ventana de lunes a viernes y añade el fin de semana sin tocar el pr
   mientras la preferencia sobrevive en Documentos; si la entrada existe y apunta al
   ejecutable actual, no se toca, y si el usuario desactivó el inicio desde el
   Administrador de tareas de Windows (queda registrado en `StartupApproved\Run`),
-  tampoco se re-registra aunque una actualización haya borrado la entrada.
+  tampoco se re-registra aunque una actualización haya borrado la entrada. La
+  reconciliación lee la rama por usuario (HKCU), la misma que usa el arranque normal sin
+  elevar (el instalador por usuario solo borra o preserva esa entrada al actualizar); el
+  interruptor y el menú de bandeja muestran la
+  preferencia guardada, así que una desactivación en el Administrador de tareas prevalece
+  al iniciar sesión aunque la preferencia siga activada.
 - **Notificaciones** (`tauri-plugin-notification`): toast al cambiar de estado (toggle),
   salvo cuando el cambio viene del control manual (`setManualPresence`, incluido
   «Volver al horario»), que se aplica en silencio. Sus reintentos también son silenciosos
@@ -273,9 +278,10 @@ no cabe en la ventana, el panel se puede desplazar con la barra oculta.
    botón **Reaplicar ahora**.
 3. **Control manual**: tarjeta debajo del estado con **Ponerme online** y **Ponerme
    invisible**, deshabilitados si Steam está cerrado o iniciándose. Si la automatización
-   no está pausada y no hay un cambio temporal, el botón que coincide con el horario
-   queda deshabilitado, incluso después de elegir el estado contrario. Al pasar el
-   cursor sobre ese botón (o enfocarlo con el teclado), un tooltip explica que el
+   no está pausada, Steam está en marcha y no hay un cambio temporal, el botón que
+   coincide con el horario queda deshabilitado, incluso después de elegir el estado
+   contrario. Al pasar el cursor sobre ese botón en ese caso (o enfocarlo con el
+   teclado), un tooltip explica que el
    horario ya marca ese estado y, si hay control manual activo, indica usar
    **Volver al horario**. La elección caduca en la primera
    transición del horario que llevaría al estado contrario: si hay
@@ -580,7 +586,11 @@ con Invisible. Paleta: `#132337` (fondo), `#64C4FD`, `#4DD4A0`, `#6C819E`.
 5. Comprobar que al cerrar la ventana los procesos WebView2 desaparecen y el consumo en
    reposo baja al rango esperado (~35 MB medido en release; puede variar en la app instalada).
 6. Activar "Iniciar con Windows", reiniciar el PC y comprobar que arranca minimizada en
-   bandeja y aplica el estado correcto.
+   bandeja y aplica el estado correcto. Actualizar sobre la versión anterior con la
+   opción activada: al abrir la app, la entrada debe haberse recreado y el siguiente
+   inicio de sesión debe arrancar oculta en bandeja. Repetir con la app desactivada en
+   el Administrador de tareas: la entrada no debe recrearse. Desactivar «Iniciar con
+   Windows» en la app y reiniciar: tampoco debe recrearse.
 7. Generar el instalador (`npm run build`, ~2,5 MB), instalarlo y verificar que los datos de
    `Documents\steam-auto-status\` se conservan y todo sigue funcionando. No debe quedar ningún
    proceso `node.exe` ni carpeta `sidecar/` en la instalación. Si `config.json` no tenía

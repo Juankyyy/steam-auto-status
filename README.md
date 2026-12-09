@@ -54,9 +54,9 @@ status. No second session, no credentials, and nothing to remember before work o
   If a command fails, the dashboard offers **Reapply now**; you can also resend the status
   from **Settings › Steam client** after changing it by hand.
 - **Manual control**: Choose **Set me online** or **Set me invisible** below the main status
-  card. While automation is enabled and no temporary override is active, the button matching
-  the current schedule stays disabled after a manual choice; a tooltip on that button
-  explains why it is disabled.
+  card. While automation is enabled, Steam is ready and no temporary override is active, the
+  button matching the current schedule stays disabled; a tooltip on that button explains
+  why it is disabled.
   The choice survives app restarts; it expires at the next schedule flip to the
   opposite state (the card shows when, with a countdown) or when you select the floating
   **Return to schedule** button. If automation is paused when the choice expires, it stays
