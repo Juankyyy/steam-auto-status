@@ -141,19 +141,23 @@ export function ManualPresenceCard({ state }: { state: AppState | null }) {
 
               // skipDelayDuration is provider-level: this local provider disables Radix's
               // 300 ms grace period so every re-entry waits the full 600 ms delay.
+              const disabledReason = t(
+                manual ? 'manual.disabledByScheduleManual' : 'manual.disabledBySchedule',
+              )
               return (
                 <TooltipProvider key={persona} skipDelayDuration={0}>
                   <Tooltip delayDuration={600}>
                     <TooltipTrigger asChild>
                       <span
                         tabIndex={0}
+                        aria-label={`${t(label)}: ${disabledReason}`}
                         className="min-w-0 rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
                       >
                         {button}
                       </span>
                     </TooltipTrigger>
                     <TooltipContent side="top" sideOffset={8}>
-                      {t(manual ? 'manual.disabledByScheduleManual' : 'manual.disabledBySchedule')}
+                      {disabledReason}
                     </TooltipContent>
                   </Tooltip>
                 </TooltipProvider>
