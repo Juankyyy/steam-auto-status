@@ -53,6 +53,9 @@ const es = {
   'manual.afterTemporary': 'Al terminar el cambio temporal: {state}.',
   'manual.online': 'Ponerme online',
   'manual.invisible': 'Ponerme invisible',
+  'manual.disabledBySchedule': 'El horario ya marca este estado, así que no hace falta cambiarlo.',
+  'manual.disabledByScheduleManual':
+    'El horario ya marca este estado. Usa «Volver al horario» para volver a él.',
   'manual.scheduleOnHold': 'Horario en espera',
   'manual.holdUntil': 'Tu elección se mantiene hasta las {time}; entonces vuelve el horario.',
   'manual.holdUntilPaused': 'Tu elección se mantiene hasta las {time}. La automatización seguirá en pausa.',
@@ -285,6 +288,9 @@ const en: Record<keyof typeof es, string> = {
   'manual.afterTemporary': 'After the temporary override: {state}.',
   'manual.online': 'Set me online',
   'manual.invisible': 'Set me invisible',
+  'manual.disabledBySchedule': 'The schedule already sets this state, so no change is needed.',
+  'manual.disabledByScheduleManual':
+    'The schedule already sets this state. Use “Return to schedule” to go back to it.',
   'manual.scheduleOnHold': 'Schedule on hold',
   'manual.holdUntil': 'Your choice stays active until {time}; then the schedule resumes.',
   'manual.holdUntilPaused': 'Your choice stays active until {time}. Automation will stay paused.',

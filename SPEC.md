@@ -272,8 +272,13 @@ no cabe en la ventana, el panel se puede desplazar con la barra oculta.
    mientras Steam inicia, un aviso informativo. Si el último comando falló, un aviso con
    botón **Reaplicar ahora**.
 3. **Control manual**: tarjeta debajo del estado con **Ponerme online** y **Ponerme
-   invisible**, deshabilitados si Steam está cerrado o iniciándose. La elección caduca
-   en la primera transición del horario que llevaría al estado contrario: si hay
+   invisible**, deshabilitados si Steam está cerrado o iniciándose. Si la automatización
+   no está pausada y no hay un cambio temporal, el botón que coincide con el horario
+   queda deshabilitado, incluso después de elegir el estado contrario. Al pasar el
+   cursor sobre ese botón (o enfocarlo con el teclado), un tooltip explica que el
+   horario ya marca ese estado y, si hay control manual activo, indica usar
+   **Volver al horario**. La elección caduca en la primera
+   transición del horario que llevaría al estado contrario: si hay
    caducidad, el estado muestra «Manual hasta las …» y la cuenta atrás hasta ese
    instante (si no la hay, «Horario en espera») y aparece el botón flotante **Volver
    al horario** en la esquina inferior derecha del panel,
@@ -555,9 +560,12 @@ con Invisible. Paleta: `#132337` (fondo), `#64C4FD`, `#4DD4A0`, `#6C819E`.
 1. `npm install` y `npm run dev`; abrir el panel desde la bandeja. No hay login: la cabecera
    debe decir «Steam abierto» si el cliente está en marcha. `cargo test` debe pasar los
    tests de config y horario.
-2. En Control manual, pulsar «Ponerme online» y pedir a un amigo (o cuenta alt) que
-   confirme que apareces Conectado; luego pulsar «Ponerme invisible» y confirmar que
-   dejas de aparecer Conectado. Reiniciar la app con la elección activa, comprobar que se
+2. En modo automático, comprobar que «Ponerme online» está deshabilitado dentro de una
+   franja y «Ponerme invisible» fuera, y que el otro botón está disponible. En ambos
+   casos, pulsar el botón disponible y comprobar que el botón del horario sigue
+   deshabilitado y que su tooltip explica el motivo. Pedir a un amigo (o cuenta alt)
+   que confirme el cambio en Steam.
+   Reiniciar la app con la elección activa, comprobar que se
    conserva y pulsar «Volver al horario» para recuperar la cuenta atrás. Con una franja
    que cambie pronto, elegir el estado contrario al horario, comprobar que la tarjeta
    muestra «Manual hasta las …» con su cuenta atrás y que, al llegar esa transición,

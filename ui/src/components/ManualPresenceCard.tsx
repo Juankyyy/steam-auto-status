@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { useAppSuspended } from '@/lib/app-suspended'
 import { formatClockAt } from '@/lib/i18n'
 import { useI18n } from '@/lib/i18n-context'
@@ -56,6 +57,8 @@ export function ManualPresenceCard({ state }: { state: AppState | null }) {
       : state?.paused
         ? 'status.paused'
         : 'manual.auto'
+  const scheduledPersona =
+    state && !state.paused && !state.forced ? (state.inWindow ? 'online' : 'invisible') : null
 
   async function changePresence(persona: Persona | null) {
     if (pending) return
@@ -112,15 +115,16 @@ export function ManualPresenceCard({ state }: { state: AppState | null }) {
           >
             {options.map(({ persona, label, Icon, tone, selected }) => {
               const active = manual === persona && !state?.forced
-              return (
+              const scheduleBlocked = Boolean(ready && persona === scheduledPersona)
+              const button = (
                 <Button
                   key={persona}
                   type="button"
                   variant="outline"
-                  className={`h-auto min-h-12 scroll-mb-16 justify-start gap-2.5 px-2.5 py-2 text-left whitespace-normal enabled:not-aria-disabled:cursor-pointer motion-reduce:transition-none ${selected}`}
+                  className={`h-auto min-h-12 scroll-mb-16 justify-start gap-2.5 px-2.5 py-2 text-left whitespace-normal enabled:not-aria-disabled:cursor-pointer motion-reduce:transition-none ${selected} ${scheduleBlocked ? 'w-full' : ''}`}
                   aria-pressed={active}
                   aria-disabled={pending || undefined}
-                  disabled={!ready}
+                  disabled={!ready || persona === scheduledPersona}
                   onClick={() => void changePresence(persona)}
                 >
                   <span aria-hidden="true" className={`grid size-7 shrink-0 place-items-center rounded-md ${tone}`}>
@@ -129,6 +133,30 @@ export function ManualPresenceCard({ state }: { state: AppState | null }) {
                   <span className="flex-1">{t(label)}</span>
                   <Check aria-hidden="true" className={active ? 'visible' : 'invisible'} />
                 </Button>
+              )
+
+              // A native disabled button receives neither hover nor focus, so the tooltip
+              // trigger is a focusable wrapper around it. The button stays disabled.
+              if (!scheduleBlocked) return button
+
+              // skipDelayDuration is provider-level: this local provider disables Radix's
+              // 300 ms grace period so every re-entry waits the full 600 ms delay.
+              return (
+                <TooltipProvider key={persona} skipDelayDuration={0}>
+                  <Tooltip delayDuration={600}>
+                    <TooltipTrigger asChild>
+                      <span
+                        tabIndex={0}
+                        className="min-w-0 rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+                      >
+                        {button}
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent side="top" sideOffset={8}>
+                      {t(manual ? 'manual.disabledByScheduleManual' : 'manual.disabledBySchedule')}
+                    </TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
               )
             })}
           </div>
