@@ -852,11 +852,26 @@ mod tests {
     #[test]
     fn autostart_keeps_entry_pointing_at_current_exe() {
         let stored = format!("{CURRENT} --hidden");
-        assert!(!autostart_needs_reregister(true, Some(&stored), CURRENT, false));
+        assert!(!autostart_needs_reregister(
+            true,
+            Some(&stored),
+            CURRENT,
+            false
+        ));
         let quoted = format!("\"{CURRENT}\" --hidden");
-        assert!(!autostart_needs_reregister(true, Some(&quoted), CURRENT, false));
+        assert!(!autostart_needs_reregister(
+            true,
+            Some(&quoted),
+            CURRENT,
+            false
+        ));
         let bare = CURRENT.to_string();
-        assert!(!autostart_needs_reregister(true, Some(&bare), CURRENT, false));
+        assert!(!autostart_needs_reregister(
+            true,
+            Some(&bare),
+            CURRENT,
+            false
+        ));
         let other_case = format!("{} --hidden", CURRENT.to_uppercase());
         assert!(!autostart_needs_reregister(
             true,
@@ -869,7 +884,12 @@ mod tests {
     #[test]
     fn autostart_reregisters_when_entry_points_elsewhere() {
         let stale = r"C:\Old Folder\steam-auto-status.exe --hidden";
-        assert!(autostart_needs_reregister(true, Some(stale), CURRENT, false));
+        assert!(autostart_needs_reregister(
+            true,
+            Some(stale),
+            CURRENT,
+            false
+        ));
     }
 
     #[test]
@@ -892,7 +912,10 @@ mod tests {
         ));
         assert!(!command_launches_exe(&renamed, CURRENT));
         assert!(!command_launches_exe(&wrapper, CURRENT));
-        assert!(command_launches_exe(&format!("\"{CURRENT}\" --hidden"), CURRENT));
+        assert!(command_launches_exe(
+            &format!("\"{CURRENT}\" --hidden"),
+            CURRENT
+        ));
         // An unknown current path falls back to re-registering.
         assert!(!command_launches_exe(CURRENT, ""));
         assert!(autostart_needs_reregister(true, Some(CURRENT), "", false));
@@ -911,8 +934,12 @@ mod tests {
 
     #[test]
     fn autostart_respects_task_manager_disable() {
-        assert!(task_manager_disabled(Some(&[0x03, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])));
-        assert!(!task_manager_disabled(Some(&[0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])));
+        assert!(task_manager_disabled(Some(&[
+            0x03, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        ])));
+        assert!(!task_manager_disabled(Some(&[
+            0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        ])));
         assert!(!task_manager_disabled(None));
         assert!(!task_manager_disabled(Some(&[])));
         // Even with the entry deleted by an upgrade, a Task Manager disable wins.
