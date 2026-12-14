@@ -248,6 +248,10 @@ hay cuenta, avatar ni botón de login. Junto al nombre de la app hay un badge co
 versión (`vX.Y.Z`, inyectada en tiempo de build desde `tauri.conf.json`; es la misma
 fuente que usa «Acerca de»).
 
+La tipografía de la interfaz es **Space Grotesk Variable**, empaquetada con la UI para
+funcionar sin conexión. Los registros, las rutas de datos y el indicador de versión de
+la barra de título conservan la fuente monoespaciada.
+
 **Movimiento:** la cabecera de navegación (bajo la barra de título) queda sticky dentro del
 área desplazable y pasa a un fondo frosted (`backdrop-blur` + fondo semitransparente) al hacer
 scroll; el contenido del módulo entra con una animación CSS breve

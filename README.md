@@ -82,7 +82,8 @@ status. No second session, no credentials, and nothing to remember before work o
 - **Spanish and English**: Switch language at runtime; the panel, tray menu, tooltip and
   notifications follow the same setting. On first run it matches your Windows language.
 - **Local by default**: Settings and logs live in one folder under `Documents` (configurable
-  from the panel). The app needs no network: it only talks to the local Steam client.
+  from the panel). The Space Grotesk interface font is bundled, and the app only talks to
+  the local Steam client.
 
 ## 🚀 Getting started
 
