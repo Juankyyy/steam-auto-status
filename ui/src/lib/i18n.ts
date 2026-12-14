@@ -219,6 +219,7 @@ const es = {
   'settings.about.repo': 'Repositorio',
   'settings.about.latest': 'Última versión',
   'settings.about.report': 'Reportar un problema',
+  'settings.about.fontLicense': 'Licencia de Space Grotesk (SIL OFL 1.1)',
   'settings.about.updates':
     'Las actualizaciones son manuales: instala la última versión encima y tus datos se conservan.',
 
@@ -440,6 +441,7 @@ const en: Record<keyof typeof es, string> = {
   'settings.about.repo': 'Repository',
   'settings.about.latest': 'Latest release',
   'settings.about.report': 'Report an issue',
+  'settings.about.fontLicense': 'Space Grotesk license (SIL OFL 1.1)',
   'settings.about.updates':
     'Updates are manual: install the latest version over this one and your data is preserved.',
 

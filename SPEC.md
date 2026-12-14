@@ -331,7 +331,8 @@ estrechos (por debajo del mínimo de la ventana) la barra pasa a una fila horizo
 - **Datos y registros**: ruta de datos, abrir la carpeta en el Explorador, copiar un
   diagnóstico (versión, estado y últimas líneas del registro) para reportar problemas y, en
   «Mantenimiento», vaciar `status.log`.
-- **Acerca de**: versión y enlaces al repositorio, última release e issues.
+- **Acerca de**: versión, enlaces al repositorio, última release e issues, y texto completo
+  de la licencia SIL OFL 1.1 de Space Grotesk, disponible sin conexión.
 
 Los controles de configuración que antes vivían en el panel se han movido aquí; el panel
 conserva el resumen de los horarios dentro de la tarjeta de estado y el interruptor para
