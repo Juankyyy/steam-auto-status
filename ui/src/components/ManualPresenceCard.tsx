@@ -46,10 +46,10 @@ export function ManualPresenceCard({ state }: { state: AppState | null }) {
   }, [suspended, manualExpiresAt])
   const manualPersona = state?.config.manualPersona ?? null
   const manual =
-    manualPersona !== null && (manualExpiresAt === null || manualExpiresAt > now)
+    state?.manualControls.canReturn && (manualExpiresAt === null || manualExpiresAt > now)
       ? manualPersona
       : null
-  const ready = state?.steamRunning && !state.steamStarting
+  const ready = state?.manualControls.ready ?? false
   const mode = state?.forced
     ? 'manual.temporary'
     : manual
@@ -57,8 +57,7 @@ export function ManualPresenceCard({ state }: { state: AppState | null }) {
       : state?.paused
         ? 'status.paused'
         : 'manual.auto'
-  const scheduledPersona =
-    state && !state.paused && !state.forced ? (state.inWindow ? 'online' : 'invisible') : null
+  const scheduledPersona = state?.manualControls.scheduledPersona ?? null
 
   async function changePresence(persona: Persona | null) {
     if (pending) return

@@ -65,9 +65,9 @@ manual. Prioridad de diseño: **mínimo consumo de recursos** (pensada para esta
 
 ```
 ┌─ App Tauri (Rust) — ~35 MB en reposo ────────────────────────┐
-│ · Bandeja: tooltip dinámico + menú (Abrir panel, Conectado   │
-│   30 min, Invisible ahora, Pausar/Reanudar, Iniciar con      │
-│   Windows ✓, Salir)                                          │
+│ · Bandeja: tooltip dinámico + menú (Inicio, Ajustes,         │
+│   Conectado, Invisible, Volver al horario, Pausar/Reanudar   │
+│   horario, Salir)                                            │
 │ · Ventana (WebView2): UI React; se DESTRUYE al cerrar y se   │
 │   recrea desde la bandeja (libera WebView2 → reposo ligero)  │
 │ · Núcleo en proceso: horario, config, logs, pausa/force      │
@@ -170,7 +170,9 @@ mantiene la ventana de lunes a viernes y añade el fin de semana sin tocar el pr
 - `setManualPresence` recibe `{ state: "online" | "invisible" | null }`; `null` vuelve al
   horario. El estado incluye `config.manualPersona` y `config.manualExpiresAt` (instante
   en ms de la caducidad o `null`) y emite `nextTransition: null` durante el control
-  manual. Si el comando falla, la invocación también devuelve el error.
+  manual. El núcleo publica `manualControls` (`ready`, `scheduledPersona`, `canReturn`)
+  para que la UI y la bandeja muestren las mismas opciones disponibles, y comprueba
+  esas reglas al recibir el comando. Si falla, la invocación también devuelve el error.
 - Respuestas: `{ "type":"res", "result":{} }` o `{ "type":"res", "error":"…" }` (evento
   `sidecar-message`).
 - Eventos: `{ "type":"event", "event":"state|log|logsCleared|configChanged|notify",
@@ -179,10 +181,14 @@ mantiene la ventana de lunes a viernes y añade el fin de semana sin tocar el pr
 ### 4.3 Shell Tauri (Rust) — `src-tauri/`
 
 - **Bandeja**: tooltip dinámico ("Steam Auto Status — Invisible (Conectado a las 17:30)",
-  en el idioma configurado) y menú contextual: Abrir panel · Conectado 30 min · Invisible
-  ahora · Pausar/Reanudar automatización · Iniciar con Windows ✓ · Salir. Las etiquetas del
-  menú viven en el shell (`TrayLabels`, es/en) y se **reconstruye el menú** cuando cambia
-  `config.language`, conservando los checkmarks. El **icono de la bandeja refleja la
+  en el idioma configurado) y menú contextual: Inicio · Ajustes · Conectado · Invisible ·
+  Volver al horario · Pausar horario / Reanudar horario · Salir. Inicio y Ajustes restauran
+  la ventana en la pantalla indicada, incluso si estaba cerrada. Las opciones de presencia
+  usan el mismo control manual que el panel y se deshabilitan con las mismas reglas;
+  «Volver al horario» está disponible mientras haya una elección manual activa, incluso
+  con Steam cerrado. Las etiquetas viven en el shell (`TrayLabels`, es/en) y el menú
+  se reconstruye cuando cambia `config.language`, conservando la disponibilidad de sus
+  acciones. El **icono de la bandeja refleja la
   presencia**: el punto superior derecho del isotipo es verde con Conectado y Steam abierto,
   y gris (slate) con Invisible o Steam cerrado; solo se reemplaza cuando el estado cambia,
   para evitar parpadeos.
@@ -214,10 +220,11 @@ mantiene la ventana de lunes a viernes y añade el fin de semana sin tocar el pr
   Administrador de tareas de Windows (queda registrado en `StartupApproved\Run`),
   tampoco se re-registra aunque una actualización haya borrado la entrada. La
   reconciliación lee la rama por usuario (HKCU), la misma que usa el arranque normal sin
-  elevar (el instalador por usuario solo borra o preserva esa entrada al actualizar); el
-  interruptor y el menú de bandeja muestran la
-  preferencia guardada, así que una desactivación en el Administrador de tareas prevalece
-  al iniciar sesión aunque la preferencia siga activada.
+  elevar (el instalador por usuario solo borra o preserva esa entrada al actualizar).
+  El interruptor está en **Ajustes › Aplicación** y muestra la preferencia guardada. Si
+  Windows rechaza un cambio desde la app, la preferencia anterior se conserva y se
+  muestra un aviso. Una desactivación en el Administrador de tareas prevalece al iniciar
+  sesión aunque la preferencia guardada siga activada.
 - **Notificaciones** (`tauri-plugin-notification`): toast al cambiar de estado (toggle),
   salvo cuando el cambio viene del control manual (`setManualPresence`, incluido
   «Volver al horario»), que se aplica en silencio. Sus reintentos también son silenciosos
@@ -590,7 +597,7 @@ con Invisible. Paleta: `#132337` (fondo), `#64C4FD`, `#4DD4A0`, `#6C819E`.
    y a la 01:00.
 5. Comprobar que al cerrar la ventana los procesos WebView2 desaparecen y el consumo en
    reposo baja al rango esperado (~35 MB medido en release; puede variar en la app instalada).
-6. Activar "Iniciar con Windows", reiniciar el PC y comprobar que arranca minimizada en
+6. Activar «Iniciar con Windows» en Ajustes › Aplicación, reiniciar el PC y comprobar que arranca minimizada en
    bandeja y aplica el estado correcto. Actualizar sobre la versión anterior con la
    opción activada: al abrir la app, la entrada debe haberse recreado y el siguiente
    inicio de sesión debe arrancar oculta en bandeja. Repetir con la app desactivada en
@@ -609,9 +616,11 @@ con Invisible. Paleta: `#132337` (fondo), `#64C4FD`, `#4DD4A0`, `#6C819E`.
 10. Comprobar la ventana sin marco: arrastrarla desde la barra superior, minimizarla,
     maximizarla y restaurarla (el icono cambia) y cerrarla. Al minimizarla, el grupo WebView2
     del Administrador de tareas debe bajar a ≈ 0 % de CPU; al restaurarla desde la barra de
-    tareas o desde "Abrir panel" debe responder y la cuenta atrás actualizarse. Al cerrar,
+    tareas o desde «Inicio» debe responder y la cuenta atrás actualizarse. Al cerrar,
     la ventana desaparece y la app sigue en la bandeja; al abrirla de nuevo se recrea sin
-    marco.
+    marco. Probar «Ajustes» con la ventana abierta y cerrada. Probar el control manual
+    desde la bandeja, incluidas las opciones deshabilitadas con Steam cerrado, el retorno
+    al horario con una elección manual activa y el texto al pausar y reanudar el horario.
 11. En Ajustes › Horario, apagar y encender el interruptor (los controles se bloquean),
     editar las horas con los campos segmentados (24 h en español, 12 h AM/PM en inglés),
     arrastrar los extremos de la franja en pasos de 5 min y probar una franja que cruce

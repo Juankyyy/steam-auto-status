@@ -44,6 +44,11 @@ export interface AppState {
   inWindow: boolean
   paused: boolean
   forced: { persona: Persona; until: number } | null
+  manualControls: {
+    ready: boolean
+    scheduledPersona: Persona | null
+    canReturn: boolean
+  }
   lastAppliedAt: number | null
   lastApplyError: string | null
   presenceDispatchStalled: boolean

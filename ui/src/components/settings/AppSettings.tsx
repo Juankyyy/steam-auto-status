@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { SegmentedControl } from '@/components/settings/SegmentedControl'
 import { SettingsGroup, SettingsRow, SettingsSection } from '@/components/settings/SettingsSection'
 import { Label } from '@/components/ui/label'
@@ -15,10 +16,23 @@ const LANGUAGE_OPTIONS = (Object.keys(LANGUAGE_NAMES) as Language[]).map((value)
 export function AppSettings({ state }: { state: AppState | null }) {
   const { t, lang, setLanguage } = useI18n()
   const cfg = state?.config
+  const [autostartPending, setAutostartPending] = useState(false)
+  const [autostartFailed, setAutostartFailed] = useState(false)
 
-  const setFlag = (key: 'startWithWindows' | 'notifications' | 'devMode') => (checked: boolean) => {
-    if (key === 'startWithWindows') void setAutostart(checked)
+  const setFlag = (key: 'notifications' | 'devMode') => (checked: boolean) => {
     void cmd('setConfig', { [key]: checked })
+  }
+
+  async function changeAutostart(checked: boolean) {
+    setAutostartPending(true)
+    setAutostartFailed(false)
+    try {
+      await setAutostart(checked)
+    } catch {
+      setAutostartFailed(true)
+    } finally {
+      setAutostartPending(false)
+    }
   }
 
   return (
@@ -29,13 +43,22 @@ export function AppSettings({ state }: { state: AppState | null }) {
     >
       <SettingsRow
         label={<Label htmlFor="autostart">{t('settings.app.autostart')}</Label>}
-        hint={t('settings.app.autostartHint')}
+        hint={
+          <>
+            {t('settings.app.autostartHint')}
+            {autostartFailed && (
+              <span role="alert" className="block text-destructive">
+                {t('settings.app.autostartError')}
+              </span>
+            )}
+          </>
+        }
         control={
           <Switch
             id="autostart"
             checked={cfg?.startWithWindows ?? false}
-            disabled={!cfg}
-            onCheckedChange={setFlag('startWithWindows')}
+            disabled={!cfg || autostartPending}
+            onCheckedChange={(checked) => void changeAutostart(checked)}
           />
         }
       />

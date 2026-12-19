@@ -17,11 +17,13 @@ mod logging;
 mod schedule;
 mod steam;
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use serde::Deserialize;
 use serde_json::{json, Value};
 use tauri::image::Image;
-use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
     AppHandle, Emitter, Listener, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent,
@@ -32,24 +34,27 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
-use core::Core;
+use core::{Core, ManualControls};
+use steam::Persona;
 
 /// Tray handles to update the visual state from core events. The menu itself is rebuilt
 /// whenever the UI language changes, so its handles live behind a mutex too.
 struct TrayUi {
     menu: Mutex<TrayMenuHandles>,
+    revision: AtomicU64,
     /// Last presence shown by the tray icon (`Some(true)` = online). The icon is only
     /// replaced when it changes: re-setting the same image on every tick is needless
     /// work and can make the tray icon flicker on Windows.
     online: Mutex<Option<bool>>,
-    /// Language the current menu was built with (rebuilt only when it changes).
-    language: Mutex<String>,
 }
 
 /// Menu items whose state is refreshed from core events.
 struct TrayMenuHandles {
-    pause: CheckMenuItem<tauri::Wry>,
-    autostart: CheckMenuItem<tauri::Wry>,
+    language: String,
+    online: MenuItem<tauri::Wry>,
+    invisible: MenuItem<tauri::Wry>,
+    return_to_schedule: MenuItem<tauri::Wry>,
+    pause: MenuItem<tauri::Wry>,
 }
 
 /// Last suspension state applied to the panel. Windows emits several `WM_SIZE` events per
@@ -60,11 +65,13 @@ struct WindowSuspension(Mutex<Option<bool>>);
 /// Tray menu labels per UI language. The tooltip comes from the core (which knows the
 /// next transition); the menu is composed here because it belongs to the shell.
 struct TrayLabels {
-    show: &'static str,
-    online30: &'static str,
+    home: &'static str,
+    settings: &'static str,
+    online: &'static str,
     invisible: &'static str,
+    return_to_schedule: &'static str,
     pause: &'static str,
-    autostart: &'static str,
+    resume: &'static str,
     quit: &'static str,
 }
 
@@ -72,22 +79,34 @@ impl TrayLabels {
     fn for_language(lang: &str) -> Self {
         if lang == "en" {
             Self {
-                show: "Open panel",
-                online30: "Online for 30 min",
-                invisible: "Invisible now",
-                pause: "Pause automation",
-                autostart: "Start with Windows",
+                home: "Home",
+                settings: "Settings",
+                online: "Online",
+                invisible: "Invisible",
+                return_to_schedule: "Return to schedule",
+                pause: "Pause schedule",
+                resume: "Resume schedule",
                 quit: "Exit",
             }
         } else {
             Self {
-                show: "Abrir panel",
-                online30: "Conectado 30 min",
-                invisible: "Invisible ahora",
-                pause: "Pausar automatización",
-                autostart: "Iniciar con Windows",
+                home: "Inicio",
+                settings: "Ajustes",
+                online: "Conectado",
+                invisible: "Invisible",
+                return_to_schedule: "Volver al horario",
+                pause: "Pausar horario",
+                resume: "Reanudar horario",
                 quit: "Salir",
             }
+        }
+    }
+
+    fn schedule_action(&self, paused: bool) -> &'static str {
+        if paused {
+            self.resume
+        } else {
+            self.pause
         }
     }
 }
@@ -100,20 +119,6 @@ fn data_dir(app: &AppHandle) -> std::path::PathBuf {
     let dir = base.join("steam-auto-status");
     let _ = std::fs::create_dir_all(&dir);
     dir
-}
-
-/// Reads the UI language from config.json (read-only peek) so the tray menu comes up in the
-/// right language before the first state event; later changes arrive through core state.
-fn config_language(app: &AppHandle) -> String {
-    std::fs::read_to_string(data_dir(app).join("config.json"))
-        .ok()
-        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-        .and_then(|v| {
-            v.get("language")
-                .and_then(|l| l.as_str())
-                .map(str::to_string)
-        })
-        .unwrap_or_else(|| "es".to_string())
 }
 
 /// Logs a shell-level message through the core (log file + panel); before the core exists
@@ -135,7 +140,7 @@ fn handle_core_message(app: &AppHandle, value: &Value) {
     let event = value.get("event").and_then(Value::as_str).unwrap_or("");
     let data = value.get("data").cloned().unwrap_or(Value::Null);
     match event {
-        "state" => update_tray(app, &data),
+        "state" => dispatch_tray_update(app, data),
         "notify" => {
             let title = data
                 .get("title")
@@ -250,6 +255,22 @@ fn tray_state_icon(online: bool) -> Option<Image<'static>> {
     Image::from_bytes(bytes).ok()
 }
 
+fn dispatch_tray_update(app: &AppHandle, state: Value) {
+    let Some(ui) = app.try_state::<TrayUi>() else {
+        return;
+    };
+    let revision = ui.revision.fetch_add(1, Ordering::Relaxed) + 1;
+    let handle = app.clone();
+    // Queue work from timer threads to avoid blocking the core on native menu calls.
+    // Dispatches made on the main thread run immediately and can overtake queued
+    // updates, so only apply the latest revision.
+    let _ = app.run_on_main_thread(move || {
+        if handle.state::<TrayUi>().revision.load(Ordering::Relaxed) == revision {
+            update_tray(&handle, &state);
+        }
+    });
+}
+
 fn update_tray(app: &AppHandle, state: &Value) {
     if let Some(tray) = app.tray_by_id("main") {
         if let Some(tooltip) = state.get("tooltip").and_then(|t| t.as_str()) {
@@ -281,50 +302,29 @@ fn update_tray(app: &AppHandle, state: &Value) {
     let Some(ui) = app.try_state::<TrayUi>() else {
         return;
     };
-    let paused = state.get("paused").and_then(|p| p.as_bool());
-    let autostart = state
-        .get("config")
-        .and_then(|c| c.get("startWithWindows"))
-        .and_then(|s| s.as_bool());
-    let language = state
-        .get("config")
-        .and_then(|c| c.get("language"))
-        .and_then(|l| l.as_str())
-        .unwrap_or("es");
-
-    // A language change rebuilds the whole menu (labels are baked into the items), keeping
-    // the current check states.
-    let language_changed = {
-        let mut current = ui.language.lock().unwrap();
-        if current.as_str() == language {
-            false
-        } else {
-            *current = language.to_string();
-            true
-        }
-    };
-    if language_changed {
-        if let Ok((menu, handles)) = build_tray_menu(
-            app,
-            language,
-            paused.unwrap_or(false),
-            autostart.unwrap_or(false),
-        ) {
-            if let Some(tray) = app.tray_by_id("main") {
-                let _ = tray.set_menu(Some(menu));
+    let language = tray_language(state);
+    let mut menu = ui.menu.lock().unwrap();
+    if menu.language != language {
+        if let Some(tray) = app.tray_by_id("main") {
+            if let Ok((new_menu, handles)) = build_tray_menu(app, state) {
+                if tray.set_menu(Some(new_menu)).is_ok() {
+                    *menu = handles;
+                    return;
+                }
             }
-            *ui.menu.lock().unwrap() = handles;
         }
-        return;
     }
 
-    let menu = ui.menu.lock().unwrap();
-    if let Some(paused) = paused {
-        let _ = menu.pause.set_checked(paused);
-    }
-    if let Some(autostart) = autostart {
-        let _ = menu.autostart.set_checked(autostart);
-    }
+    let manual = ManualControls::deserialize(&state["manualControls"]).unwrap_or_default();
+    let paused = state["paused"].as_bool().unwrap_or_default();
+    let _ = menu.online.set_enabled(manual.can_set(Persona::Online));
+    let _ = menu
+        .invisible
+        .set_enabled(manual.can_set(Persona::Invisible));
+    let _ = menu.return_to_schedule.set_enabled(manual.can_return);
+    let _ = menu
+        .pause
+        .set_text(TrayLabels::for_language(&menu.language).schedule_action(paused));
 }
 
 /// Applies a suspension state to the panel: WebView2 stops painting and the UI receives the
@@ -380,17 +380,30 @@ fn attach_window_events(window: &tauri::WebviewWindow) {
 }
 
 fn show_window(app: &AppHandle) {
+    show_window_at(app, None);
+}
+
+fn show_window_at(app: &AppHandle, route: Option<&str>) {
     if let Some(w) = app.get_webview_window("main") {
         // Wake the panel before restoring the window: the controller is shown first, so the
         // first visible frame is already painted (no blank flash), and `show` alone would
         // leave a minimized window iconified.
         set_window_suspended(app, false);
+        if let Some(route) = route {
+            if let Err(error) = w.eval(format!("window.location.hash = {}", json!(route))) {
+                shell_log(app, format!("Could not navigate the window: {error}"));
+            }
+        }
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
         return;
     }
-    match WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+    let url = route.map_or_else(
+        || "index.html".into(),
+        |route| format!("index.html#{route}"),
+    );
+    match WebviewWindowBuilder::new(app, "main", WebviewUrl::App(url.into()))
         .title("Steam Auto Status")
         .inner_size(1013.0, 691.0)
         .min_inner_size(720.0, 520.0)
@@ -458,13 +471,116 @@ fn window_suspended(app: AppHandle) -> bool {
 }
 
 #[tauri::command]
-fn set_autostart(app: AppHandle, enable: bool) -> Result<(), String> {
+fn set_autostart(
+    app: AppHandle,
+    core: tauri::State<'_, Arc<Core>>,
+    enable: bool,
+) -> Result<(), String> {
     let manager = app.autolaunch();
-    if enable {
-        manager.enable().map_err(|e| e.to_string())
-    } else {
-        manager.disable().map_err(|e| e.to_string())
+    let update_registration = |enabled| {
+        if enabled {
+            manager.enable()
+        } else {
+            manager.disable()
+        }
+        .map_err(|e| e.to_string())
+    };
+    let result = core.set_start_with_windows(enable, || {
+        #[cfg(windows)]
+        let rollback = autostart_rollback(&app.package_info().name)?;
+        #[cfg(not(windows))]
+        let rollback = {
+            let was_enabled = manager.is_enabled().map_err(|e| e.to_string())?;
+            move || update_registration(was_enabled)
+        };
+        apply_autostart_registration(|| update_registration(enable), rollback)
+    });
+    if let Err(error) = &result {
+        core.log(&format!("Could not change Windows autostart: {error}"));
     }
+    result
+}
+
+fn apply_autostart_registration<R>(
+    update: impl FnOnce() -> Result<(), String>,
+    rollback: R,
+) -> Result<R, String>
+where
+    R: FnOnce() -> Result<(), String>,
+{
+    match update() {
+        Ok(()) => Ok(rollback),
+        Err(error) => match rollback() {
+            Ok(()) => Err(error),
+            Err(rollback_error) => Err(format!(
+                "{error}; could not restore the autostart registry values: {rollback_error}"
+            )),
+        },
+    }
+}
+
+#[cfg(windows)]
+const AUTOSTART_RUN: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
+#[cfg(windows)]
+const AUTOSTART_APPROVED: &str =
+    r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+
+#[cfg(windows)]
+fn read_autostart_value(
+    root: &windows_registry::Key,
+    path: &str,
+    name: &str,
+) -> Result<Option<windows_registry::Value>, std::io::Error> {
+    match root.open(path).and_then(|key| key.get_value(name)) {
+        Ok(value) => Ok(Some(value)),
+        Err(error) => {
+            let error = std::io::Error::from(error);
+            if error.kind() == std::io::ErrorKind::NotFound {
+                Ok(None)
+            } else {
+                Err(error)
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn autostart_rollback(name: &str) -> Result<impl FnOnce() -> Result<(), String> + '_, String> {
+    use windows_registry::{CURRENT_USER, LOCAL_MACHINE};
+
+    // The plugin can use either hive, and writes Run before StartupApproved.
+    // Keep the actual values, including any disable set by Task Manager.
+    let mut values = Vec::new();
+    for root in [LOCAL_MACHINE, CURRENT_USER] {
+        for path in [AUTOSTART_RUN, AUTOSTART_APPROVED] {
+            let before = read_autostart_value(root, path, name).map_err(|e| e.to_string())?;
+            values.push((root, path, before));
+        }
+    }
+
+    Ok(move || {
+        let mut errors = Vec::new();
+        for (root, path, before) in values {
+            let result = read_autostart_value(root, path, name).and_then(|current| {
+                if current == before {
+                    return Ok(());
+                }
+                match before {
+                    Some(value) => root.create(path)?.set_value(name, &value),
+                    None => root.options().write().open(path)?.remove_value(name),
+                }
+                .map_err(std::io::Error::from)
+            });
+            if let Err(error) = result {
+                errors.push(format!("{path}: {error}"));
+            }
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors.join("; "))
+        }
+    })
 }
 
 /// True when the stored command launches exactly this executable: the path must appear
@@ -524,9 +640,7 @@ fn autostart_needs_reregister(
 /// Current `Run` command for this app on Windows, if registered.
 #[cfg(all(windows, not(debug_assertions)))]
 fn stored_autostart_command(app_name: &str) -> Option<String> {
-    let key = windows_registry::CURRENT_USER
-        .open(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run")
-        .ok()?;
+    let key = windows_registry::CURRENT_USER.open(AUTOSTART_RUN).ok()?;
     key.get_string(app_name).ok()
 }
 
@@ -534,7 +648,7 @@ fn stored_autostart_command(app_name: &str) -> Option<String> {
 #[cfg(all(windows, not(debug_assertions)))]
 fn stored_startup_approved(app_name: &str) -> Option<Vec<u8>> {
     let key = windows_registry::CURRENT_USER
-        .open(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run")
+        .open(AUTOSTART_APPROVED)
         .ok()?;
     let value = key.get_value(app_name).ok()?;
     Some(value.as_ref().to_owned())
@@ -627,36 +741,77 @@ fn quit_app(app: AppHandle) {
 
 /// Builds the tray menu for a language, with the given check states. Returns the menu plus
 /// the handles that later state events need to refresh.
+fn tray_language(state: &Value) -> &str {
+    state["config"]["language"].as_str().unwrap_or("es")
+}
+
 fn build_tray_menu(
     app: &AppHandle,
-    lang: &str,
-    paused: bool,
-    autostart_enabled: bool,
+    state: &Value,
 ) -> tauri::Result<(Menu<tauri::Wry>, TrayMenuHandles)> {
-    let labels = TrayLabels::for_language(lang);
+    let language = tray_language(state);
+    let labels = TrayLabels::for_language(language);
+    let manual = ManualControls::deserialize(&state["manualControls"]).unwrap_or_default();
+    let paused = state["paused"].as_bool().unwrap_or_default();
 
-    let show = MenuItem::with_id(app, "show", labels.show, true, None::<&str>)?;
-    let online30 = MenuItem::with_id(app, "online30", labels.online30, true, None::<&str>)?;
-    let invisible = MenuItem::with_id(app, "invisible", labels.invisible, true, None::<&str>)?;
-    let pause = CheckMenuItem::with_id(app, "pause", labels.pause, true, paused, None::<&str>)?;
-    let autostart = CheckMenuItem::with_id(
+    let home = MenuItem::with_id(app, "home", labels.home, true, None::<&str>)?;
+    let settings = MenuItem::with_id(app, "settings", labels.settings, true, None::<&str>)?;
+    let navigation_separator = PredefinedMenuItem::separator(app)?;
+    let online = MenuItem::with_id(
         app,
-        "autostart",
-        labels.autostart,
-        true,
-        autostart_enabled,
+        "online",
+        labels.online,
+        manual.can_set(Persona::Online),
         None::<&str>,
     )?;
-    let separator = PredefinedMenuItem::separator(app)?;
+    let invisible = MenuItem::with_id(
+        app,
+        "invisible",
+        labels.invisible,
+        manual.can_set(Persona::Invisible),
+        None::<&str>,
+    )?;
+    let return_to_schedule = MenuItem::with_id(
+        app,
+        "return-to-schedule",
+        labels.return_to_schedule,
+        manual.can_return,
+        None::<&str>,
+    )?;
+    let pause = MenuItem::with_id(
+        app,
+        "pause",
+        labels.schedule_action(paused),
+        true,
+        None::<&str>,
+    )?;
+    let quit_separator = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "quit", labels.quit, true, None::<&str>)?;
 
     let menu = Menu::with_items(
         app,
         &[
-            &show, &online30, &invisible, &pause, &autostart, &separator, &quit,
+            &home,
+            &settings,
+            &navigation_separator,
+            &online,
+            &invisible,
+            &return_to_schedule,
+            &pause,
+            &quit_separator,
+            &quit,
         ],
     )?;
-    Ok((menu, TrayMenuHandles { pause, autostart }))
+    Ok((
+        menu,
+        TrayMenuHandles {
+            language: language.to_string(),
+            online,
+            invisible,
+            return_to_schedule,
+            pause,
+        },
+    ))
 }
 
 fn with_core<F: FnOnce(&Core)>(app: &AppHandle, action: F) {
@@ -665,17 +820,23 @@ fn with_core<F: FnOnce(&Core)>(app: &AppHandle, action: F) {
     }
 }
 
-fn build_tray(app: &AppHandle) -> tauri::Result<()> {
-    let autostart_enabled = app.autolaunch().is_enabled().unwrap_or(false);
-    // The menu comes up in the language saved in config.json; the pause checkmark starts
-    // unchecked and the first state event (moments after the core starts) refreshes it.
-    let language = config_language(app);
-    let (menu, handles) = build_tray_menu(app, &language, false, autostart_enabled)?;
+fn set_tray_presence(app: &AppHandle, persona: Option<Persona>) {
+    with_core(app, |core| {
+        if let Err(error) = core.handle_command("setManualPresence", json!({ "state": persona })) {
+            core.log(&format!(
+                "Could not change manual presence from the tray: {error}"
+            ));
+        }
+    });
+}
+
+fn build_tray(app: &AppHandle, state: &Value) -> tauri::Result<()> {
+    let (menu, handles) = build_tray_menu(app, state)?;
 
     app.manage(TrayUi {
         menu: Mutex::new(handles),
+        revision: AtomicU64::new(0),
         online: Mutex::new(Some(false)),
-        language: Mutex::new(language),
     });
 
     // Start with the "invisible" tray icon: it is the presence until the core reports
@@ -704,15 +865,11 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             }
         })
         .on_menu_event(|app, event| match event.id().as_ref() {
-            "show" => show_window(app),
-            "online30" => with_core(app, |core| {
-                let _ =
-                    core.handle_command("forceState", json!({ "state": "online", "minutes": 30 }));
-            }),
-            "invisible" => with_core(app, |core| {
-                let _ = core
-                    .handle_command("forceState", json!({ "state": "invisible", "minutes": 30 }));
-            }),
+            "home" => show_window_at(app, Some("/")),
+            "settings" => show_window_at(app, Some("/settings")),
+            "online" => set_tray_presence(app, Some(Persona::Online)),
+            "invisible" => set_tray_presence(app, Some(Persona::Invisible)),
+            "return-to-schedule" => set_tray_presence(app, None),
             "pause" => with_core(app, |core| {
                 let paused_now = core
                     .snapshot()
@@ -722,24 +879,6 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                 let method = if paused_now { "resume" } else { "pause" };
                 let _ = core.handle_command(method, json!({}));
             }),
-            "autostart" => {
-                let checked = app
-                    .try_state::<TrayUi>()
-                    .and_then(|ui| ui.menu.lock().unwrap().autostart.is_checked().ok())
-                    .unwrap_or(false);
-                let manager = app.autolaunch();
-                let result = if checked {
-                    manager.enable()
-                } else {
-                    manager.disable()
-                };
-                if result.is_ok() {
-                    with_core(app, |core| {
-                        let _ = core
-                            .handle_command("setConfig", json!({ "startWithWindows": checked }));
-                    });
-                }
-            }
             "quit" => {
                 core::request_quit();
                 app.exit(0);
@@ -795,25 +934,20 @@ fn main() {
 
             let core = Core::new(handle.clone(), data_dir(&handle));
             app.manage(core.clone());
-            // Re-apply the saved autostart preference before the tray reads the real
-            // registration state: an upgrade may have deleted the Run entry.
-            let want_autostart = core
-                .snapshot()
+            let initial_state = core.snapshot();
+            // An upgrade may have deleted the Run entry while the preference survived.
+            let want_autostart = initial_state
                 .get("config")
                 .and_then(|c| c.get("startWithWindows"))
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
             reconcile_autostart(&handle, want_autostart);
 
-            build_tray(&handle)?;
+            build_tray(&handle, &initial_state)?;
             // Before the core starts emitting events (and thus notifications), register
             // the AUMID Windows uses to attribute our toasts.
             register_notification_identity(&handle);
             core.start();
-            // The first state event may be emitted before the listener is fully wired; make
-            // sure the tray reflects the initial state immediately.
-            let initial_state = core.snapshot();
-            update_tray(&handle, &initial_state);
 
             if let Some(window) = app.get_webview_window("main") {
                 attach_window_events(&window);
@@ -840,9 +974,36 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{autostart_needs_reregister, command_launches_exe, task_manager_disabled};
+    use std::cell::Cell;
+
+    use super::{
+        apply_autostart_registration, autostart_needs_reregister, command_launches_exe,
+        task_manager_disabled,
+    };
 
     const CURRENT: &str = r"C:\Users\Juanky\AppData\Local\Steam Auto Status\steam-auto-status.exe";
+
+    #[test]
+    fn autostart_rolls_back_a_partial_registry_write() {
+        let run = Cell::new(None);
+        let before = run.get();
+        let result = apply_autostart_registration(
+            || {
+                run.set(Some(CURRENT));
+                Err("Could not write StartupApproved".into())
+            },
+            || {
+                run.set(before);
+                Ok(())
+            },
+        );
+
+        assert_eq!(
+            result.err().as_deref(),
+            Some("Could not write StartupApproved")
+        );
+        assert_eq!(run.get(), None);
+    }
 
     #[test]
     fn autostart_reregisters_when_missing() {

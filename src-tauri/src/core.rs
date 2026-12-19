@@ -58,6 +58,20 @@ struct Force {
     until: i64,
 }
 
+#[derive(Default, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManualControls {
+    ready: bool,
+    scheduled_persona: Option<Persona>,
+    pub can_return: bool,
+}
+
+impl ManualControls {
+    pub fn can_set(&self, persona: Persona) -> bool {
+        self.ready && self.scheduled_persona != Some(persona)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum PresenceTarget {
     Temporary(Persona),
@@ -109,6 +123,24 @@ impl Inner {
             last_missing_persona: None,
             steam_start_attempt: 0,
             steam_start_generation: 0,
+        }
+    }
+
+    fn active_force(&self, now_ms: i64) -> Option<Force> {
+        self.force.filter(|force| now_ms < force.until)
+    }
+
+    fn manual_controls(&self, now_ms: i64, in_window: bool) -> ManualControls {
+        let scheduled_persona = (!self.config.paused && self.active_force(now_ms).is_none())
+            .then_some(if in_window {
+                Persona::Online
+            } else {
+                Persona::Invisible
+            });
+        ManualControls {
+            ready: self.steam_running && !self.steam_starting,
+            scheduled_persona,
+            can_return: active_manual_persona(&self.config, now_ms).is_some(),
         }
     }
 
@@ -257,13 +289,14 @@ impl Core {
     fn build_state(&self, inner: &Inner) -> Value {
         let now = Local::now();
         let now_ms = now.timestamp_millis();
-        let manual = active_manual_persona(&inner.config, now_ms).is_some();
+        let in_window = schedule::in_window_at(now, &inner.config);
+        let manual_controls = inner.manual_controls(now_ms, in_window);
+        let manual = manual_controls.can_return;
         let next = if manual {
             None
         } else {
             schedule::next_transition(now, &inner.config)
         };
-        let in_window = schedule::in_window_at(now, &inner.config);
         let desired = presence_target(inner, now, true)
             .map(PresenceTarget::persona)
             .unwrap_or(Persona::Invisible);
@@ -302,8 +335,7 @@ impl Core {
         }
 
         let forced = inner
-            .force
-            .filter(|force| now_ms < force.until)
+            .active_force(now_ms)
             .map(|force| json!({ "persona": force.persona, "until": force.until }));
 
         json!({
@@ -314,6 +346,7 @@ impl Core {
             "inWindow": in_window,
             "paused": inner.config.paused,
             "forced": forced,
+            "manualControls": manual_controls,
             "lastAppliedAt": inner.last_applied_at,
             "lastApplyError": inner.last_apply_failure.as_ref().map(|failure| &failure.message),
             "presenceDispatchStalled": inner.last_apply_failure.is_some() && inner.presence_dispatch.is_stalled(),
@@ -588,6 +621,11 @@ impl Core {
             "setConfig" => self.cmd_set_config(params),
             "setManualPresence" => {
                 let result = self.cmd_set_manual_presence(params);
+                if result.is_err() {
+                    // A schedule transition may have invalidated the action since
+                    // the UI last received state. Refresh the available controls.
+                    self.push_state(&self.lock());
+                }
                 self.respond(result.clone());
                 return result.map(|_| ());
             }
@@ -609,14 +647,23 @@ impl Core {
         let persona = serde_json::from_value::<Option<Persona>>(state.clone())
             .map_err(|_| "Invalid manual presence state".to_string())?;
         let mut inner = self.lock();
-        if persona.is_some() && (!inner.steam_running || inner.steam_starting) {
-            return Err("Steam is not ready".into());
+        let now = Local::now();
+        let controls = inner.manual_controls(
+            now.timestamp_millis(),
+            schedule::in_window_at(now, &inner.config),
+        );
+        match persona {
+            Some(_) if !controls.ready => return Err("Steam is not ready".into()),
+            Some(state) if !controls.can_set(state) => {
+                return Err("The schedule already requests this presence".into());
+            }
+            None if !controls.can_return => return Err("No manual presence is active".into()),
+            _ => {}
         }
 
         let mut next = inner.config.clone();
         next.manual_persona = persona;
-        next.manual_expires_at =
-            persona.and_then(|state| manual_expiry(Local::now(), &next, state));
+        next.manual_expires_at = persona.and_then(|state| manual_expiry(now, &next, state));
         if persona.is_none() {
             next.paused = false;
         }
@@ -637,6 +684,32 @@ impl Core {
         self.emit_event("configChanged", to_value(&inner.config));
         self.push_state(&inner);
         Ok(self.build_state(&inner))
+    }
+
+    pub fn set_start_with_windows<R>(
+        &self,
+        enable: bool,
+        update_registration: impl FnOnce() -> Result<R, String>,
+    ) -> Result<(), String>
+    where
+        R: FnOnce() -> Result<(), String>,
+    {
+        let mut inner = self.lock();
+        let rollback = update_registration()?;
+        let mut next = inner.config.clone();
+        next.start_with_windows = enable;
+        if let Err(error) = config::save(&self.data_dir, &next) {
+            if let Err(rollback_error) = rollback() {
+                self.log(&format!(
+                    "Could not restore the Windows autostart entry: {rollback_error}"
+                ));
+            }
+            return Err(error);
+        }
+        inner.config = next;
+        self.emit_event("configChanged", to_value(&inner.config));
+        self.push_state(&inner);
+        Ok(())
     }
 
     fn cmd_set_config(&self, params: Value) {
@@ -842,8 +915,7 @@ fn presence_target(
 ) -> Option<PresenceTarget> {
     let now_ms = now.timestamp_millis();
     inner
-        .force
-        .filter(|force| now_ms < force.until)
+        .active_force(now_ms)
         .map(|force| PresenceTarget::Temporary(force.persona))
         .or_else(|| active_manual_persona(&inner.config, now_ms).map(PresenceTarget::Manual))
         .or_else(|| {
@@ -959,6 +1031,57 @@ mod tests {
         inner.config.paused = false;
         assert_eq!(inner.target_for_apply(now, false), Some(scheduled));
         assert!(inner.should_notify_for(scheduled));
+    }
+
+    #[test]
+    fn manual_controls_follow_the_schedule_when_steam_is_ready() {
+        let mut inner = Inner::new(Config::default());
+        let now_ms = 100;
+
+        let controls = inner.manual_controls(now_ms, true);
+        assert!(!controls.can_set(Persona::Online));
+        assert!(!controls.can_set(Persona::Invisible));
+        assert!(!controls.can_return);
+
+        inner.steam_running = true;
+        inner.steam_starting = true;
+        assert!(!inner
+            .manual_controls(now_ms, true)
+            .can_set(Persona::Invisible));
+
+        inner.steam_starting = false;
+        let controls = inner.manual_controls(now_ms, true);
+        assert!(!controls.can_set(Persona::Online));
+        assert!(controls.can_set(Persona::Invisible));
+        let controls = inner.manual_controls(now_ms, false);
+        assert!(controls.can_set(Persona::Online));
+        assert!(!controls.can_set(Persona::Invisible));
+
+        inner.config.paused = true;
+        assert!(inner.manual_controls(now_ms, true).can_set(Persona::Online));
+        inner.config.paused = false;
+        inner.force = Some(Force {
+            persona: Persona::Invisible,
+            until: now_ms + 1,
+        });
+        assert!(inner.manual_controls(now_ms, true).can_set(Persona::Online));
+        assert!(!inner
+            .manual_controls(now_ms + 1, true)
+            .can_set(Persona::Online));
+    }
+
+    #[test]
+    fn an_active_manual_choice_can_be_cleared_with_steam_closed() {
+        let mut inner = Inner::new(Config::default());
+        inner.config.manual_persona = Some(Persona::Invisible);
+        inner.config.manual_expires_at = Some(100);
+        assert!(inner.manual_controls(99, true).can_return);
+        assert!(!inner.manual_controls(100, true).can_return);
+
+        inner.steam_running = true;
+        let controls = inner.manual_controls(99, true);
+        assert!(!controls.can_set(Persona::Online));
+        assert!(controls.can_set(Persona::Invisible));
     }
 
     #[test]

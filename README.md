@@ -73,12 +73,11 @@ status. No second session, no credentials, and nothing to remember before work o
   installed app ~12 MB, with no Node runtime or background service. Built to stay open 24/7;
   WebView2 processes exist only while the window is open, and closing the window releases
   them (minimizing pauses them).
-- **Tray-first, panel when you want it**: One-click overrides from the tray menu ("Online for
-  30 min", "Invisible now", pause/resume) and optional Windows notifications for presence
-  changes. The dashboard's manual controls and their retries are silent.
-  Open the panel when you want to edit the schedule; it opens at 1013×691 logical pixels
-  by default and can be resized. The tray icon doubles as a status light: green online,
-  grey invisible/closed.
+- **Tray-first, panel when you want it**: Right-click the tray icon for **Home**, **Settings**,
+  manual presence and **Return to schedule**, or to pause or resume the schedule. Manual
+  presence actions and their retries are silent; schedule changes can show optional Windows
+  notifications. The window opens at 1013×691 logical pixels by default and can be resized.
+  The tray icon doubles as a status light: green online, grey invisible/closed.
 - **Spanish and English**: Switch language at runtime; the panel, tray menu, tooltip and
   notifications follow the same setting. On first run it matches your Windows language.
 - **Local by default**: Settings and logs live in one folder under `Documents` (configurable
@@ -214,8 +213,8 @@ controls whichever account is signed into the local client.
 <details>
 <summary><strong>How do I close it completely?</strong></summary>
 
-Tray icon → **Quit**. If **Start with Windows** is enabled, turn it off first or the app
-will come back on reboot.
+Tray icon → **Exit**. If **Settings › Application › Start with Windows** is enabled, turn it
+off first or the app will come back on reboot.
 
 </details>
 
@@ -234,8 +233,8 @@ revoke the token in Steam (Manage Steam devices).
 <summary><strong>Does my PC need to stay on? Does Steam?</strong></summary>
 
 Yes to both: the app and the official Steam client must be running to update your status.
-Enable **Start with Windows** for the app, and Steam's own "Run Steam when my computer
-starts" option if you want the schedule to apply from boot.
+Enable **Start with Windows** in **Settings › Application**, and Steam's own "Run Steam when
+my computer starts" option if you want the schedule to apply from boot.
 
 </details>
 
