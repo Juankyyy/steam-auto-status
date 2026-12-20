@@ -27,6 +27,9 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 # here adds no new crates to the tree.
 notify-rust = "4"
 windows-registry = "0.6"
+# Read Steam's local loginusers.vdf and send cached PNG avatars to the panel.
+keyvalues-parser = "0.2.4"
+base64 = "0.22"
 # Toolhelp (detect steam.exe) and ShellExecuteW (open the steam:// handler) with no
 # `cmd` wrapper in between.
 windows-sys = { version = "0.61", features = [

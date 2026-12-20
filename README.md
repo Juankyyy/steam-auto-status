@@ -38,8 +38,7 @@ status. No second session, no credentials, and nothing to remember before work o
   and a warning toast points to the schedule that already has it.
 - **No login, no session**: The app doesn't sign in, store a token or create a second Steam
   session. It asks the official client that is already open to change its own status, using
-  the same local commands as the Friends → Status menu; it doesn't even know which account is
-  signed in.
+  the same local commands as the Friends → Status menu.
 - **Your Steam client stays yours**: The app only switches Online/Invisible. It never uses
   Offline (which would drop you from friends and chat), never launches games, never signs the
   client out and never touches your credentials.
@@ -47,6 +46,9 @@ status. No second session, no credentials, and nothing to remember before work o
   and signed in. If it is closed, you are already Offline; the panel shows whether Steam is
   open, starting or closed, offers to open it, and applies the selected presence as soon as
   the client comes up.
+- **Steam profile in the header**: See the detected Steam session and, when available in
+  Steam's local cache, your display name and avatar. No online profile lookup is needed.
+  The session indicator is separate from your Online or Invisible presence.
 - **Panel at a glance**: The dashboard shows the last status sent with its time and the next
   change. Each schedule row highlights its start days, labels overnight end times, and
   opens that schedule's card in **Settings → Schedule**.
@@ -99,8 +101,8 @@ run it. Per-user install: no admin rights needed.
 ### 2. Keep Steam open
 
 No login and no QR code. Start Steam normally and leave it running (the tray is enough).
-The panel header shows whether Steam is **open, starting or closed**; the app applies the
-schedule as soon as the client is signed in.
+The panel header shows **Steam session detected** when it identifies your account. The app
+applies the schedule through the local Steam client.
 
 ### 3. Forget about it
 
@@ -205,8 +207,8 @@ you stay Online and the dashboard shows **No upcoming change**.
 <details>
 <summary><strong>How do I switch Steam accounts?</strong></summary>
 
-Just switch accounts in Steam as usual. The app doesn't know or store the account; it always
-controls whichever account is signed into the local client.
+Just switch accounts in Steam as usual. The header refreshes the profile from Steam's local
+cache, and presence commands always go to the local client.
 
 </details>
 

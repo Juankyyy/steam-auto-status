@@ -2,12 +2,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { LayoutDashboard, Settings, Terminal } from 'lucide-react'
 import { NavLink, Outlet, useLocation } from 'react-router'
 import { AppDotGrid } from '@/components/AppDotGrid'
+import { SteamProfileCard } from '@/components/SteamProfileCard'
 import { TitleBar } from '@/components/TitleBar'
-import { Badge } from '@/components/ui/badge'
 import { useAppContext } from '@/lib/app-context'
 import { useI18n } from '@/lib/i18n-context'
 import { steamStatus } from '@/lib/status'
-import type { AppState } from '@/lib/tauri'
 import { cn } from '@/lib/utils'
 
 /** Navigation targets of the app shell: one entry per module (`key` is a translation key). */
@@ -18,41 +17,6 @@ const NAV_ITEMS = [
 
 /** Extra tab, only listed while developer mode is enabled in settings. */
 const DEV_NAV_ITEM = { to: '/dev', key: 'nav.dev', icon: Terminal, end: false } as const
-
-/** Steam client badge: the app no longer has an account of its own. */
-function SteamClientBadge({ state }: { state: AppState | null }) {
-  const { t } = useI18n()
-  if (!state) {
-    return (
-      <Badge variant="outline" className="gap-1.5 text-muted-foreground">
-        <span className="status-dot status-dot--blink" aria-hidden="true" />
-        {t('common.loading')}
-      </Badge>
-    )
-  }
-  if (!state.steamRunning) {
-    return (
-      <Badge variant="outline" className="gap-1.5 border-status-closed/40 text-status-closed">
-        <span className="status-dot status-dot--blink" aria-hidden="true" />
-        {t('steamClient.closed')}
-      </Badge>
-    )
-  }
-  if (state.steamStarting) {
-    return (
-      <Badge variant="outline" className="gap-1.5 border-status-starting/40 text-status-starting">
-        <span className="status-dot status-dot--blink" aria-hidden="true" />
-        {t('steamClient.starting')}
-      </Badge>
-    )
-  }
-  return (
-    <Badge variant="outline" className="gap-1.5 border-status-online/40 text-status-online">
-      <span className="status-dot status-dot--pulse" aria-hidden="true" />
-      {t('steamClient.running')}
-    </Badge>
-  )
-}
 
 /** Application shell: custom titlebar, module navigation and Steam status + routed module. */
 export function Layout() {
@@ -127,8 +91,8 @@ export function Layout() {
             ))}
           </nav>
 
-          <div className="ml-auto">
-            <SteamClientBadge state={state} />
+          <div className="ml-auto max-w-full">
+            <SteamProfileCard state={state} />
           </div>
         </header>
 

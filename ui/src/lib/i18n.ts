@@ -145,6 +145,8 @@ const es = {
     'La app no inicia sesión: envía al cliente de Steam el mismo cambio que el menú Amigos → Estado.',
   'steamClient.requirement': 'Requiere Steam abierto y con sesión iniciada',
   'steamClient.running': 'Steam abierto',
+  'steamClient.sessionDetected': 'Sesión detectada',
+  'steamClient.sessionUnknown': 'Sesión sin confirmar',
   'steamClient.starting': 'Steam iniciando…',
   'steamClient.closed': 'Steam cerrado',
   'steamClient.open': 'Abrir Steam',
@@ -154,7 +156,7 @@ const es = {
   'steamClient.never': 'Todavía no se ha aplicado',
   'steamClient.legacyTitle': 'Credenciales antiguas',
   'steamClient.legacyDescription':
-    'Esta versión ya no usa tu cuenta. Puedes borrar los datos de la sesión anterior.',
+    'La app ya no inicia sesión por su cuenta. Puedes borrar los datos de la sesión anterior.',
   'steamClient.legacyHint':
     'Borrar los archivos no invalida el token: revócalo también en Steam con «Gestionar dispositivos de Steam».',
   'steamClient.legacyDelete': 'Borrar datos antiguos',
@@ -375,6 +377,8 @@ const en: Record<keyof typeof es, string> = {
     'The app does not sign in: it sends the Steam client the same change as the Friends → Status menu.',
   'steamClient.requirement': 'Requires Steam open and signed in',
   'steamClient.running': 'Steam open',
+  'steamClient.sessionDetected': 'Steam session detected',
+  'steamClient.sessionUnknown': 'Session unconfirmed',
   'steamClient.starting': 'Steam starting…',
   'steamClient.closed': 'Steam closed',
   'steamClient.open': 'Open Steam',
@@ -384,7 +388,7 @@ const en: Record<keyof typeof es, string> = {
   'steamClient.never': 'Not applied yet',
   'steamClient.legacyTitle': 'Old credentials',
   'steamClient.legacyDescription':
-    'This version no longer uses your account. You can delete the data from the previous session.',
+    'The app no longer signs in on its own. You can delete the data from the previous session.',
   'steamClient.legacyHint':
     'Deleting the files does not invalidate the token: also revoke it in Steam with "Manage Steam devices".',
   'steamClient.legacyDelete': 'Delete old data',

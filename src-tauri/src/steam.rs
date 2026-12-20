@@ -41,8 +41,12 @@ impl Persona {
 const STEAM_EXE: &str = "steam.exe";
 
 /// Is the official Steam client (steam.exe) running?
-#[cfg(windows)]
 pub fn is_running() -> bool {
+    has_process(None)
+}
+
+#[cfg(windows)]
+pub(crate) fn has_process(expected_pid: Option<u32>) -> bool {
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
@@ -67,7 +71,9 @@ pub fn is_running() -> bool {
                 .position(|&c| c == 0)
                 .unwrap_or(entry.szExeFile.len());
             let name = String::from_utf16_lossy(&entry.szExeFile[..name_len]);
-            if name.eq_ignore_ascii_case(STEAM_EXE) {
+            if expected_pid.is_none_or(|pid| pid == entry.th32ProcessID)
+                && name.eq_ignore_ascii_case(STEAM_EXE)
+            {
                 found = true;
                 break;
             }
@@ -80,7 +86,7 @@ pub fn is_running() -> bool {
 }
 
 #[cfg(not(windows))]
-pub fn is_running() -> bool {
+fn has_process(_: Option<u32>) -> bool {
     false
 }
 

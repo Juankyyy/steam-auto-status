@@ -10,6 +10,11 @@ export type CountdownPrecision = 'hours' | 'minutes' | 'seconds'
 /** Dot-grid backdrop of the app shell. */
 export type AppBackground = 'full' | 'static' | 'none'
 
+export interface SteamProfile {
+  name: string | null
+  avatarUrl: string | null
+}
+
 /** One recurring Online window; `days` are the days on which it starts. */
 export interface ScheduleWindow {
   days: Day[]
@@ -82,6 +87,12 @@ export async function cmd(method: string, params: Record<string, unknown> = {}):
 export async function getCachedState(): Promise<AppState | null> {
   if (!isTauri) return null
   return await invoke<AppState | null>('get_cached_state')
+}
+
+/** Reads the running client's active profile from Steam's local cache. */
+export async function getSteamProfile(): Promise<SteamProfile | null> {
+  if (!isTauri) return null
+  return await invoke<SteamProfile | null>('get_steam_profile')
 }
 
 export async function showMainWindow(): Promise<void> {

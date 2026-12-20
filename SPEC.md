@@ -32,8 +32,8 @@ manual. Prioridad de diseño: **mínimo consumo de recursos** (pensada para esta
    Son URLs del protocolo `steam://`, documentadas por Valve y atendidas por el cliente que
    ya está ejecutándose.
 3. **La app no crea una sesión:** envía al cliente local el mismo cambio que haría el usuario
-   con el menú. No hay login, token, QR ni segunda sesión; la app ni siquiera conoce la
-   cuenta.
+   con el menú. No hay login, token, QR ni segunda sesión. El panel puede identificar la
+   cuenta local para mostrar su perfil; el control de presencia no necesita identificarla.
 4. **Consecuencia práctica:** dentro de alguna ventana la app pide `Online`; fuera de todas,
    `Invisible`.
    Si Steam está cerrado, la cuenta ya está Offline y la app no puede hacer nada hasta que el
@@ -241,6 +241,13 @@ mantiene la ventana de lunes a viernes y añade el fin de semana sin tocar el pr
   externos en el navegador) y `copy_text` (copia el diagnóstico al portapapeles).
 - Resuelve la carpeta de Documentos del usuario (`BaseDirectory::Document`) y se la pasa al
   `Core` al construirlo; ya no hay argumentos de proceso para un sidecar.
+- **Perfil local** (`get_steam_profile`, fuera del contrato del núcleo): comprueba que el
+  PID y la cuenta activa de Steam (`HKCU\Software\Valve\Steam\ActiveProcess`) correspondan
+  al proceso del cliente. Lee el nombre visible de `config/loginusers.vdf` y el PNG del
+  avatar de `config/avatarcache`, solo para esa cuenta. Si Steam no señala una cuenta
+  activa, no usa la última cuenta recordada. Esta lectura no guarda datos ni accede a la
+  red; la señal local tampoco confirma la conexión a la red de Steam ni la recepción de
+  comandos de presencia.
 
 ### 4.4 UI — `ui/`
 
@@ -250,8 +257,11 @@ webview de Tauri y en un futuro despliegue PWA servido como sitio estático). Ob
 medio plazo: que la interfaz sea instalable como **PWA**; el primer paso ha sido separar
 el panel de control del módulo de ajustes. La cabecera muestra a la izquierda el isotipo
 (SVG de `ui/src/assets/logo.svg`, fuente `assets/logo-glyph.svg`) junto al nombre de la app,
-y a la derecha el estado del cliente de Steam («Steam abierto / iniciando / cerrado»); ya no
-hay cuenta, avatar ni botón de login. Junto al nombre de la app hay un badge con la
+y a la derecha una ficha de Steam con avatar, nombre visible y «Sesión detectada».
+Si falta el avatar se muestra un icono; si no se detecta la cuenta, la ficha distingue
+«Sesión sin confirmar», Steam iniciando y Steam cerrado. Mientras el cliente está en marcha,
+la ficha actualiza el perfil cada 10 s con la ventana visible y vuelve a consultarlo al
+restaurarla. La ficha no es un control de presencia. Junto al nombre de la app hay un badge con la
 versión (`vX.Y.Z`, inyectada en tiempo de build desde `tauri.conf.json`; es la misma
 fuente que usa «Acerca de»).
 
@@ -575,9 +585,12 @@ con Invisible. Paleta: `#132337` (fondo), `#64C4FD`, `#4DD4A0`, `#6C819E`.
 
 ## 7. Cómo verificar que funciona
 
-1. `npm install` y `npm run dev`; abrir el panel desde la bandeja. No hay login: la cabecera
-   debe decir «Steam abierto» si el cliente está en marcha. `cargo test` debe pasar los
-   tests de config y horario.
+1. `npm install` y `npm run dev`; abrir el panel desde la bandeja. Con sesión iniciada,
+   verificar que la cabecera muestra el nombre y avatar disponibles y «Sesión detectada»
+   en una sola línea, incluso con presencia Invisible. Cerrar sesión o cambiar de cuenta en
+   Steam: el perfil anterior debe desaparecer o actualizarse en la siguiente consulta.
+   Con Steam sin conexión, comprobar que la etiqueta describe la detección local y no
+   promete conectividad. `cargo test` debe pasar.
 2. En modo automático, comprobar que «Ponerme online» está deshabilitado dentro de una
    franja y «Ponerme invisible» fuera, y que el otro botón está disponible. En ambos
    casos, pulsar el botón disponible y comprobar que el botón del horario sigue

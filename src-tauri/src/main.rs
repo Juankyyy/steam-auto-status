@@ -16,6 +16,7 @@ mod core;
 mod logging;
 mod schedule;
 mod steam;
+mod steam_profile;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -428,6 +429,14 @@ fn show_window_at(app: &AppHandle, route: Option<&str>) {
 #[tauri::command]
 fn get_cached_state(core: tauri::State<'_, Arc<Core>>) -> Value {
     core.snapshot()
+}
+
+#[tauri::command]
+async fn get_steam_profile() -> Option<steam_profile::SteamProfile> {
+    tauri::async_runtime::spawn_blocking(steam_profile::read)
+        .await
+        .ok()
+        .flatten()
 }
 
 /// Command bridge kept under its old name; the UI does not change.
@@ -906,6 +915,7 @@ fn main() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(tauri::generate_handler![
             get_cached_state,
+            get_steam_profile,
             sidecar_command,
             show_main_window,
             launch_hidden,
