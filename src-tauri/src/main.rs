@@ -17,6 +17,7 @@ mod logging;
 mod schedule;
 mod steam;
 mod steam_profile;
+mod updates;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -346,6 +347,9 @@ fn set_window_suspended(app: &AppHandle, suspended: bool) {
     // Tell the UI first: hiding the controller can make Chromium treat the page as hidden,
     // and the panel must pause its own timers before that happens.
     let _ = app.emit("window-suspended", suspended);
+    if let Some(updates) = app.try_state::<updates::UpdateService>() {
+        updates.set_window_visible(app, !suspended);
+    }
 
     // WebView2 does not detect that its host window was minimized: without this the browser
     // keeps producing frames (and burning GPU/CPU) behind a minimized or hidden window.
@@ -371,7 +375,9 @@ fn attach_window_events(window: &tauri::WebviewWindow) {
         // Closing the window does NOT quit the app: it is destroyed to free WebView2.
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
-            let _ = w.destroy();
+            if w.destroy().is_ok() {
+                set_window_suspended(w.app_handle(), true);
+            }
         }
         // Windows sends `WM_SIZE` when the window is minimized, restored or resized; that is
         // the moment to tell WebView2 whether it should keep painting.
@@ -925,6 +931,9 @@ fn main() {
             open_steam,
             open_url,
             copy_text,
+            updates::get_update_state,
+            updates::check_for_updates,
+            updates::dismiss_update,
             quit_app
         ])
         .setup(|app| {
@@ -958,6 +967,7 @@ fn main() {
             // the AUMID Windows uses to attribute our toasts.
             register_notification_identity(&handle);
             core.start();
+            app.manage(updates::UpdateService::new(&handle));
 
             if let Some(window) = app.get_webview_window("main") {
                 attach_window_events(&window);
@@ -967,6 +977,7 @@ fn main() {
             // it in the tray): suspend it right away so WebView2 does not paint behind a
             // hidden window, then `show_window` resumes it.
             sync_window_suspension(&handle);
+            updates::UpdateService::start(handle);
 
             Ok(())
         })

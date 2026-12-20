@@ -71,8 +71,8 @@ status. No second session, no credentials, and nothing to remember before work o
   all, never a static one in the middle. Choose **Full**, **Static** or **Off** in
   **Settings › Appearance**; the active dots are painted on a viewport 2D canvas only while the
   pointer moves.
-- **Light by design**: In the tray the app idles at ~35 MB; the installer is ~2.5 MB and the
-  installed app ~12 MB, with no Node runtime or background service. Built to stay open 24/7;
+- **Light by design**: In the tray the app idles at ~35 MB; the installer is ~3 MiB and the
+  executable ~12.6 MiB, with no Node runtime or background service. Built to stay open 24/7;
   WebView2 processes exist only while the window is open, and closing the window releases
   them (minimizing pauses them).
 - **Tray-first, panel when you want it**: Right-click the tray icon for **Home**, **Settings**,
@@ -223,9 +223,16 @@ off first or the app will come back on reboot.
 <details>
 <summary><strong>How do I update?</strong></summary>
 
-Download the new installer from the
-[latest release](https://github.com/Juankyyy/steam-auto-status/releases/latest) and run it
-on top of your current version: your config and logs are kept. If you come from a version
+The app checks for stable releases at startup and every six hours while it runs in the tray.
+Windows notifies you once per version. If the startup check finds an update while the window
+is open, the release notes appear as soon as the check finishes. When the window is closed
+or minimized, or a later scheduled check finds an update, the dialog waits until you open
+or restore the window. You can reopen the details or **Check for updates** in
+**Settings › About**.
+
+**Download installer** opens the download in your browser. You can also get it from the
+[latest release](https://github.com/Juankyyy/steam-auto-status/releases/latest). Run the new
+installer over your current version to keep your config and logs. If you come from a version
 that stored a Steam token, delete the old session files from **Settings › Steam client** and
 revoke the token in Steam (Manage Steam devices).
 
@@ -283,11 +290,11 @@ Requirements: Node.js 22 or newer (UI tooling only) and Rust (rustup) + MSVC Bui
 | `npm run typecheck -w ui` | Types only, no output |
 | `npm run lint -w ui` | oxlint over the UI |
 | `cargo check --manifest-path src-tauri/Cargo.toml` | Checks the Rust app |
-| `cargo test --manifest-path src-tauri/Cargo.toml` | Unit tests for config and schedule |
+| `cargo test --manifest-path src-tauri/Cargo.toml` | Rust unit tests |
 
 The build renames the installer to `steam-auto-status_X.Y.Z_x64-setup.exe`. The result is a
-~2.5 MB installer and ~12 MB on disk: one native executable plus WebView2 (already present on
-Windows 10/11), with no bundled Node runtime or extra resources.
+~3 MiB installer with one native executable (~12.6 MiB), using WebView2 (already present on
+Windows 10/11). It bundles no Node runtime or extra resources.
 
 **Releases:** push a `vX.Y.Z` tag from `main`. GitHub Actions builds everything on Windows
 and publishes the release with the installer attached.

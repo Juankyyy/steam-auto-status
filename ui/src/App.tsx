@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { HashRouter, Navigate, Route, Routes } from 'react-router'
 import { Layout } from '@/components/Layout'
+import { UpdateProvider } from '@/components/UpdateProvider'
 import { Toaster } from '@/components/ui/toast'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { AppContext, type AppContextValue } from '@/lib/app-context'
@@ -130,16 +131,18 @@ export default function App() {
         {/* Hash routing: works in the Tauri webview and on a static PWA host alike
             (deep links land on index.html, so no server rewrites are needed). */}
         <I18nProvider>
-          <HashRouter>
-            <Routes>
-              <Route element={<Layout />}>
-                <Route index element={<Dashboard />} />
-                <Route path="settings" element={<Settings />} />
-                <Route path="dev" element={<Dev />} />
-                <Route path="*" element={<Navigate to="/" replace />} />
-              </Route>
-            </Routes>
-          </HashRouter>
+          <UpdateProvider>
+            <HashRouter>
+              <Routes>
+                <Route element={<Layout />}>
+                  <Route index element={<Dashboard />} />
+                  <Route path="settings" element={<Settings />} />
+                  <Route path="dev" element={<Dev />} />
+                  <Route path="*" element={<Navigate to="/" replace />} />
+                </Route>
+              </Routes>
+            </HashRouter>
+          </UpdateProvider>
           <ToastHost />
         </I18nProvider>
       </AppContext.Provider>

@@ -18,6 +18,9 @@ tauri-plugin-opener = "2"
 tauri-plugin-clipboard-manager = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+reqwest = { version = "0.13", default-features = false, features = ["native-tls-no-alpn", "system-proxy"] }
+semver = { version = "1", features = ["serde"] }
+tokio = { version = "1", features = ["time"] }
 # Local time for the schedule, log timestamps and the tray tooltip.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 

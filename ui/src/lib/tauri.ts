@@ -10,6 +10,20 @@ export type CountdownPrecision = 'hours' | 'minutes' | 'seconds'
 /** Dot-grid backdrop of the app shell. */
 export type AppBackground = 'full' | 'static' | 'none'
 
+export const REPO_URL = 'https://github.com/Juankyyy/steam-auto-status'
+
+export interface UpdateRelease {
+  version: string
+  title: string
+  notes: string
+}
+
+export interface UpdateSnapshot {
+  available: UpdateRelease | null
+  prompt: boolean
+  revision: number
+}
+
 export interface SteamProfile {
   name: string | null
   avatarUrl: string | null
@@ -131,6 +145,22 @@ export async function copyText(text: string): Promise<void> {
 export async function onSidecarMessage(handler: (msg: SidecarMessage) => void): Promise<() => void> {
   if (!isTauri) return () => {}
   return await listen<SidecarMessage>('sidecar-message', (e) => handler(e.payload))
+}
+
+export function getUpdateState(): Promise<UpdateSnapshot> {
+  return invoke('get_update_state')
+}
+
+export function checkForUpdates(): Promise<UpdateSnapshot> {
+  return invoke('check_for_updates')
+}
+
+export function dismissUpdate(version: string): Promise<UpdateSnapshot> {
+  return invoke('dismiss_update', { version })
+}
+
+export function onUpdateState(handler: (snapshot: UpdateSnapshot) => void): Promise<() => void> {
+  return listen<UpdateSnapshot>('update-state', (event) => handler(event.payload))
 }
 
 // ---------------------------------------------------------------- window controls

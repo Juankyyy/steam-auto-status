@@ -51,7 +51,7 @@ manual. Prioridad de diseño: **mínimo consumo de recursos** (pensada para esta
 | UI | **React + TypeScript + Tailwind CSS + shadcn/ui + lucide**; movimiento ligero con CSS (orbes, header frosted, entrada de módulo), fondo de puntos en canvas, **AutoAnimate** para altas/bajas y **NumberFlow** para la cuenta atrás; sin React Bits, GSAP ni Motion |
 | Comunicación UI ↔ núcleo | **Comandos y eventos Tauri**; se conservan los nombres `sidecar_command` y `sidecar-message` por compatibilidad con la UI, pero ya no hay proceso ni stdin/stdout |
 | Datos | **`Documents\steam-auto-status\`** (ruta resuelta con la API de carpetas conocidas de Windows; configurable en ajustes) |
-| Distribución | `tauri build` → **instalador NSIS `.exe`** (~2,5 MB; ~12 MB instalado), sin firma de código |
+| Distribución | `tauri build` → **instalador NSIS `.exe`** (~3 MiB; ejecutable ~12,6 MiB), sin firma de código |
 | Arranque con Windows | Login item con `--hidden` (arranca solo en bandeja) |
 | Horario | Varios bloques independientes (días de inicio + hora inicio/fin o «Todo el día»); por defecto L–V 17:30 → 01:00 |
 | Zona horaria | Hora local de la máquina |
@@ -71,6 +71,7 @@ manual. Prioridad de diseño: **mínimo consumo de recursos** (pensada para esta
 │ · Ventana (WebView2): UI React; se DESTRUYE al cerrar y se   │
 │   recrea desde la bandeja (libera WebView2 → reposo ligero)  │
 │ · Núcleo en proceso: horario, config, logs, pausa/force      │
+│ · Consulta de actualizaciones en segundo plano             │
 │ · Detecta steam.exe (Toolhelp) y envía la URL (ShellExecuteW)│
 │ · Comando «Abrir Steam» (steam://open/main)                  │
 │ · Datos: config.json · logs\  (Documents)                    │
@@ -239,6 +240,15 @@ mantiene la ventana de lunes a viernes y añade el fin de semana sin tocar el pr
   comandos `open_data_folder` (abre la carpeta de datos en el Explorador), `open_steam`
   (`steam://open/main` con `ShellExecuteW`, abre o enfoca el cliente), `open_url` (enlaces
   externos en el navegador) y `copy_text` (copia el diagnóstico al portapapeles).
+- **Actualizaciones** (`updates.rs`): el shell consulta la última release estable de
+  GitHub al arrancar y cada seis horas, también cuando solo queda la bandeja. Se
+  considera disponible si es posterior a la instalada (SemVer) y tiene el instalador
+  oficial NSIS x64 publicado. La consulta tiene un timeout de 15 s y se comparte si
+  coincide con una búsqueda manual. Si falla, se conserva el último resultado válido.
+  El shell envía un aviso de Windows localizado por versión detectada, independiente
+  del interruptor de notificaciones de presencia. Guarda la release conocida y el
+  historial de avisos y descartes en `updates.json` en los datos locales de Tauri, fuera
+  de la carpeta de configuración de horarios.
 - Resuelve la carpeta de Documentos del usuario (`BaseDirectory::Document`) y se la pasa al
   `Core` al construirlo; ya no hay argumentos de proceso para un sidecar.
 - **Perfil local** (`get_steam_profile`, fuera del contrato del núcleo): comprueba que el
@@ -348,8 +358,23 @@ estrechos (por debajo del mínimo de la ventana) la barra pasa a una fila horizo
 - **Datos y registros**: ruta de datos, abrir la carpeta en el Explorador, copiar un
   diagnóstico (versión, estado y últimas líneas del registro) para reportar problemas y, en
   «Mantenimiento», vaciar `status.log`.
-- **Acerca de**: versión, enlaces al repositorio, última release e issues, y texto completo
-  de la licencia SIL OFL 1.1 de Space Grotesk, disponible sin conexión.
+- **Acerca de**: versión instalada, enlaces al repositorio, última release e issues, y
+  texto completo de la licencia SIL OFL 1.1 de Space Grotesk, disponible sin conexión.
+  En **Actualizaciones** se indica la versión disponible y se permite volver a ver sus
+  detalles aunque se haya descartado el aviso. **Buscar actualizaciones** abre el diálogo
+  de inmediato si GitHub confirma una versión posterior; distingue estar al día de un
+  error de consulta.
+
+**Diálogo de actualización**: la búsqueda de inicio lo muestra en cuanto detecta una
+versión nueva si la ventana ya está visible. Si se inició solo en bandeja, o la ventana
+está minimizada o cerrada al terminar la búsqueda, se muestra al abrirla o restaurarla.
+Las búsquedas periódicas dejan el diálogo pendiente hasta la siguiente apertura o
+restauración. Se muestra sobre cualquier módulo, con el número
+de versión instalado y el nuevo, notas desplazables en el idioma de publicación y acciones
+para cerrar, abrir la release o descargar el instalador en el navegador. Cerrar el diálogo
+descarta el aviso automático de esa versión. La UI usa Dialog de shadcn (Base UI) y recibe
+el estado del shell por `get_update_state` y `update-state`; la búsqueda y el descarte usan
+`check_for_updates` y `dismiss_update`, fuera del contrato de presencia.
 
 Los controles de configuración que antes vivían en el panel se han movido aquí; el panel
 conserva el resumen de los horarios dentro de la tarjeta de estado y el interruptor para
@@ -390,7 +415,8 @@ steam-auto-status/
 │     ├─ config.rs       # config.json: defaults, migración y sanitizado
 │     ├─ schedule.rs     # ventana horaria y próxima transición
 │     ├─ logging.rs      # status.log: rotación, cola y vaciado
-│     └─ steam.rs        # Toolhelp + ShellExecuteW
+│     ├─ steam.rs        # Toolhelp + ShellExecuteW
+│     └─ updates.rs      # detección, caché y avisos de nuevas versiones
 ├─ ui/                   # React + TS + Tailwind + shadcn/ui (Vite)
 │  ├─ components.json
 │  └─ src/               # incluye assets/logo.svg (isotipo de la UI)
@@ -494,11 +520,12 @@ pasada al cargar se limpia al arrancar.
   `runtime/node.exe`, `bundle.resources` ni bundles intermedios.
 - **Instalador**: `tauri build` con target **NSIS** (instalador `.exe`, instalación por
   usuario sin admin, idiomas español/inglés). `tauri.conf.json` no declara
-  `bundle.resources`. Tamaño medido: **2,49 MB**; disco instalado ≈ **12 MB** (ejecutable
-  ~10,7 MB + desinstalador/atajos), sin contar WebView2, que es del sistema. Sin firma de
+   `bundle.resources`. Tamaño medido: **~3 MiB**; ejecutable de **~12,6 MiB** más
+   desinstalador/atajos, sin contar WebView2, que es del sistema. Sin firma de
   código → Windows SmartScreen avisará en la primera ejecución ("Editor desconocido" → Más
-  información → Ejecutar de todas formas). Actualizaciones manuales (reinstalar; los datos de
-  `Documents` se conservan).
+   información → Ejecutar de todas formas). La app detecta actualizaciones y abre el enlace
+   oficial del instalador en el navegador; la instalación sigue siendo manual (reinstalar;
+   los datos de `Documents` se conservan).
 - **WebView2**: ya viene preinstalado en Windows 10/11 (runtime de Edge); el instalador
   solo descarga el bootstrapper si faltara.
 - **Releases**: tag `vX.Y.Z` → workflow `.github/workflows/release.yml` (GitHub Actions)
@@ -521,7 +548,7 @@ En reposo (ventana cerrada) queda solo el proceso principal ≈ **35 MB**. Ya no
 Node (~51 MB), así que el total baja de ~85 MB a ~34 MB. En desarrollo hay procesos extra
 (vite, wrappers de npm, CLI de Tauri) que no existen en la app instalada. Electron fue
 descartado por mantener toda su pila (~150–250 MB) incluso minimizado. Instalador medido:
-**2,49 MB**; disco instalado ≈ **12 MB**, sin runtime de Node ni recursos extra.
+**~3 MiB**; ejecutable de **~12,6 MiB**, sin runtime de Node ni recursos extra.
 
 Con la ventana minimizada u oculta, `main.rs` sincroniza el estado real de la ventana
 (`is_minimized() || !is_visible()`) con el controlador WebView2 y emite `window-suspended`;
@@ -616,7 +643,7 @@ con Invisible. Paleta: `#132337` (fondo), `#64C4FD`, `#4DD4A0`, `#6C819E`.
    inicio de sesión debe arrancar oculta en bandeja. Repetir con la app desactivada en
    el Administrador de tareas: la entrada no debe recrearse. Desactivar «Iniciar con
    Windows» en la app y reiniciar: tampoco debe recrearse.
-7. Generar el instalador (`npm run build`, ~2,5 MB), instalarlo y verificar que los datos de
+7. Generar el instalador (`npm run build`), instalarlo y verificar que los datos de
    `Documents\steam-auto-status\` se conservan y todo sigue funcionando. No debe quedar ningún
    proceso `node.exe` ni carpeta `sidecar/` en la instalación. Si `config.json` no tenía
    `countdownPrecision` ni `appBackground`, deben aparecer con `"seconds"` y `"full"` al
@@ -651,6 +678,15 @@ con Invisible. Paleta: `#132337` (fondo), `#64C4FD`, `#4DD4A0`, `#6C819E`.
     en el centro al salir y desaparecen al abandonar la ventana), **Estático** (solo rejilla)
     y **Apagado** (sin fondo). Reiniciar y comprobar que se conserva; con «Efectos de
     animación» desactivados en Windows el fondo queda estático.
+13. Con una versión instalada anterior a la última release estable, arrancar con la
+    ventana visible. Confirmar que el diálogo aparece al terminar la búsqueda de inicio,
+    sin cerrar ni volver a abrir la ventana. En una prueba sin avisos previos, arrancar
+    solo en bandeja: debe llegar un único aviso de Windows con el nombre e icono de la
+    app y aparecer el diálogo al abrir la interfaz. Descartarlo y reiniciar: la misma
+    versión debe seguir disponible en **Ajustes › Acerca de** sin repetir los avisos.
+    Buscar manualmente y comprobar que el diálogo vuelve a abrirse y que la descarga
+    apunta al instalador de esa versión. Sin conexión, la consulta debe informar del
+    error y conservar la actualización conocida.
 
 ## 8. Entorno
 
