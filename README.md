@@ -52,7 +52,8 @@ status. No second session, no credentials, and nothing to remember before work o
 - **Panel at a glance**: The dashboard shows the last status sent with its time and the next
   change. Each schedule row highlights its start days, labels overnight end times, and
   opens that schedule's card in **Settings → Schedule**.
-  The dashboard scrolls when needed with the scrollbar hidden.
+  The cards stay centered at the same maximum width as the full Settings layout. The
+  dashboard scrolls when needed with the scrollbar hidden.
   If a command fails, the dashboard offers **Reapply now**; you can also resend the status
   from **Settings › Steam client** after changing it by hand.
 - **Manual control**: Choose **Set me online** or **Set me invisible** below the main status

@@ -293,7 +293,9 @@ dibuja mientras el puntero se mueve; el bucle se apaga al asentarse. Con
 sigue siendo la fuente de verdad accesible. NumberFlow y AutoAnimate respetan también esa
 preferencia por su cuenta.
 
-**Panel de control** (`/`): estado del cliente y resumen de los horarios. Si el contenido
+**Panel de control** (`/`): estado del cliente y resumen de los horarios. Las tarjetas
+comparten un contenedor centrado con el mismo ancho máximo que el bloque completo de Ajustes
+(`56rem`), y se adaptan al espacio disponible en ventanas más estrechas. Si el contenido
 no cabe en la ventana, el panel se puede desplazar con la barra oculta.
 
 1. **Estado**: "Conectado" / "Invisible" / "Steam cerrado" / "Esperando a Steam" + cuenta
