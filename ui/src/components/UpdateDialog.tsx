@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { ArrowDownToLine, ArrowRight, CloudDownload, ExternalLink } from 'lucide-react'
+import { ArrowDownToLine, ArrowRight, CloudDownload, ExternalLink, RotateCw } from 'lucide-react'
 import Markdown from 'react-markdown'
 import { Button } from '@/components/ui/button'
 import {
@@ -12,21 +12,34 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { useI18n } from '@/lib/i18n-context'
-import { openUrl, REPO_URL, type UpdateRelease } from '@/lib/tauri'
+import { openUrl, REPO_URL, type UpdateInstallation, type UpdateRelease } from '@/lib/tauri'
 
 interface UpdateDialogProps {
   release: UpdateRelease
   open: boolean
+  progress: UpdateInstallation | null
+  installError: boolean
+  versionChanged: boolean
+  onInstall: () => void
   onClose: () => void
 }
 
 const noteElements = ['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'strong', 'em', 'code', 'pre', 'blockquote', 'hr', 'br']
 
-export default function UpdateDialog({ release, open, onClose }: UpdateDialogProps) {
+export default function UpdateDialog({
+  release, open, progress, installError, versionChanged, onInstall, onClose,
+}: UpdateDialogProps) {
   const { t } = useI18n()
   const titleRef = useRef<HTMLHeadingElement>(null)
   const [linkError, setLinkError] = useState(false)
-  const { version, title, notes } = release
+  const { version, title, notes, canInstall } = release
+  const busy = progress !== null
+  const downloadPercent = progress?.phase === 'downloading' ? progress.percent : null
+  const progressText = progress && t(
+    progress.phase === 'installing' ? 'updates.installing' :
+      progress.phase === 'downloading' ? 'updates.downloading' : 'updates.preparing',
+    { version: progress.version },
+  )
   const releaseUrl = `${REPO_URL}/releases/tag/v${version}`
   const downloadUrl = `${REPO_URL}/releases/download/v${version}/steam-auto-status_${version}_x64-setup.exe`
 
@@ -43,13 +56,14 @@ export default function UpdateDialog({ release, open, onClose }: UpdateDialogPro
 
   return (
     <Dialog open={open} onOpenChange={(next) => {
-      if (!next) {
+      if (!next && !busy) {
         setLinkError(false)
         onClose()
       }
     }}>
       <DialogContent
         closeLabel={t('common.close')}
+        showClose={!busy}
         className="max-h-[calc(100dvh-5rem)] grid-rows-[auto_minmax(0,1fr)_auto] gap-4 p-5 sm:max-w-2xl"
         initialFocus={titleRef}
       >
@@ -67,7 +81,9 @@ export default function UpdateDialog({ release, open, onClose }: UpdateDialogPro
               <span className="font-medium text-primary" aria-hidden>v{version}</span>
             </span>
           </div>
-          <DialogDescription>{t('updates.installHint')}</DialogDescription>
+          <DialogDescription>
+            {t(canInstall ? 'updates.restartHint' : 'updates.installHint')}
+          </DialogDescription>
         </DialogHeader>
 
         <section
@@ -84,19 +100,40 @@ export default function UpdateDialog({ release, open, onClose }: UpdateDialogPro
         </section>
 
         <DialogFooter className="justify-between">
-          {linkError && <p role="alert" className="w-full text-sm text-destructive">{t('updates.linkError')}</p>}
-          <Button variant="ghost" size="sm" onClick={() => void openLink(releaseUrl)}>
+          {progress && (
+            <div className="w-full space-y-1.5 text-sm">
+              <p role="status">{progressText}</p>
+              {progress.phase === 'downloading' && (
+                <progress
+                  aria-label={t('updates.downloadProgress')}
+                  className="block h-2 w-full accent-primary"
+                  max={100}
+                  value={downloadPercent ?? undefined}
+                />
+              )}
+            </div>
+          )}
+          {!busy && installError && <p role="alert" className="w-full text-sm text-destructive">{t('updates.installError')}</p>}
+          {versionChanged && <p role="status" className="w-full text-sm">{t('updates.versionChanged')}</p>}
+          {!busy && linkError && <p role="alert" className="w-full text-sm text-destructive">{t('updates.linkError')}</p>}
+          <Button variant="ghost" size="sm" disabled={busy} onClick={() => void openLink(releaseUrl)}>
             <ExternalLink />
             {t('updates.viewOnGitHub')}
           </Button>
           <div className="ml-auto flex flex-wrap justify-end gap-2">
-            <DialogClose render={<Button variant="outline" size="sm" />}>
+            <DialogClose render={<Button variant="outline" size="sm" disabled={busy} />}>
               {t('updates.later')}
             </DialogClose>
-            <Button size="sm" onClick={() => void openLink(downloadUrl, true)}>
+            <Button variant={canInstall ? 'outline' : 'default'} size="sm" disabled={busy} onClick={() => void openLink(downloadUrl, true)}>
               <ArrowDownToLine />
               {t('updates.download')}
             </Button>
+            {canInstall && (
+              <Button size="sm" disabled={busy} onClick={onInstall}>
+                <RotateCw />
+                {t(installError && !busy ? 'updates.retryInstall' : 'updates.installAndRestart')}
+              </Button>
+            )}
           </div>
         </DialogFooter>
       </DialogContent>

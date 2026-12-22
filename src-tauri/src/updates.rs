@@ -253,7 +253,13 @@ impl UpdateState {
             return false;
         }
         let recorded = self.cache.dismissed.insert(version.clone());
-        let changed = self.prompt;
+        let failed = self.installation.as_ref().is_some_and(|installation| {
+            installation.phase == InstallPhase::Failed && &installation.version == version
+        });
+        if failed {
+            self.installation = None;
+        }
+        let changed = self.prompt || failed;
         self.prompt = false;
         if changed {
             self.revision += 1;
@@ -666,6 +672,27 @@ mod tests {
         assert!(!state.set_window_visible(true));
         assert!(state.set_available(latest, true));
         assert!(state.snapshot().prompt);
+    }
+
+    #[test]
+    fn dismissing_an_installation_failure_updates_the_snapshot_even_without_an_auto_prompt() {
+        let version = Version::new(0, 7, 0);
+        let mut state = UpdateState::default();
+        state.set_available(
+            release("v0.7.0").available(&Version::new(0, 6, 2)).unwrap(),
+            false,
+        );
+        assert!(!state.dismiss(&version));
+        state.installation = Some(Installation {
+            version: version.clone(),
+            phase: InstallPhase::Failed,
+            percent: None,
+        });
+        let revision = state.snapshot().revision;
+
+        assert!(state.dismiss(&version));
+        assert!(state.snapshot().installation.is_none());
+        assert!(state.snapshot().revision > revision);
     }
 
     #[test]

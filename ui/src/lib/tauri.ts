@@ -16,12 +16,20 @@ export interface UpdateRelease {
   version: string
   title: string
   notes: string
+  canInstall: boolean
+}
+
+export interface UpdateInstallation {
+  version: string
+  phase: 'checking' | 'downloading' | 'installing' | 'failed'
+  percent: number | null
 }
 
 export interface UpdateSnapshot {
   available: UpdateRelease | null
   prompt: boolean
   revision: number
+  installation: UpdateInstallation | null
 }
 
 export interface SteamProfile {
@@ -153,6 +161,10 @@ export function getUpdateState(): Promise<UpdateSnapshot> {
 
 export function checkForUpdates(): Promise<UpdateSnapshot> {
   return invoke('check_for_updates')
+}
+
+export function installUpdate(version: string): Promise<UpdateSnapshot> {
+  return invoke('install_update', { version })
 }
 
 export function dismissUpdate(version: string): Promise<UpdateSnapshot> {

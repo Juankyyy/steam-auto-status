@@ -16,8 +16,9 @@ function DialogContent({
   children,
   className,
   closeLabel,
+  showClose = true,
   ...props
-}: DialogPrimitive.Popup.Props & { closeLabel: string }) {
+}: DialogPrimitive.Popup.Props & { closeLabel: string; showClose?: boolean }) {
   return (
     <DialogPrimitive.Portal data-slot="dialog-portal">
       <DialogPrimitive.Backdrop
@@ -34,12 +35,14 @@ function DialogContent({
         {...props}
       >
         {children}
-        <DialogClose
-          render={<Button variant="ghost" size="icon-sm" className="absolute top-3 right-3" />}
-          aria-label={closeLabel}
-        >
-          <X />
-        </DialogClose>
+        {showClose && (
+          <DialogClose
+            render={<Button variant="ghost" size="icon-sm" className="absolute top-3 right-3" />}
+            aria-label={closeLabel}
+          >
+            <X />
+          </DialogClose>
+        )}
       </DialogPrimitive.Popup>
     </DialogPrimitive.Portal>
   )

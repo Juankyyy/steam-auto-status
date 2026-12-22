@@ -3,6 +3,7 @@ import {
   checkForUpdates,
   dismissUpdate,
   getUpdateState,
+  installUpdate,
   isTauri,
   onUpdateState,
   type UpdateSnapshot,
@@ -20,9 +21,18 @@ function DesktopUpdates({ children }: { children: ReactNode }) {
   const [manualVersion, setManualVersion] = useState<string | null>(null)
   const [closedVersion, setClosedVersion] = useState<string | null>(null)
   const [checkStatus, setCheckStatus] = useState<UpdateCheckStatus>('idle')
+  const [startingVersion, setStartingVersion] = useState<string | null>(null)
+  const [installErrorVersion, setInstallErrorVersion] = useState<string | null>(null)
+  const [changedVersion, setChangedVersion] = useState<string | null>(null)
   const checking = useRef(false)
+  const installing = useRef(false)
   const latestSnapshot = useRef<UpdateSnapshot | null>(null)
   const available = snapshot?.available ?? null
+  const installation = snapshot?.installation
+  const activeInstallation = installation?.phase !== 'failed' ? installation : null
+  const progress = activeInstallation ?? (startingVersion
+    ? { version: startingVersion, phase: 'checking' as const, percent: null }
+    : null)
 
   function receive(next: UpdateSnapshot) {
     // IPC command replies and events may be delivered in a different order.
@@ -32,6 +42,12 @@ function DesktopUpdates({ children }: { children: ReactNode }) {
     setSnapshot(next)
     if (next.available && next.available.version !== previous?.available?.version) {
       setCheckStatus((status) => status === 'error' ? 'idle' : status)
+    }
+    const attempted = previous?.installation
+    if (attempted && attempted.phase !== 'failed' && !next.installation &&
+      next.available && next.available.version !== attempted.version) {
+      setManualVersion(next.available.version)
+      setChangedVersion(next.available.version)
     }
   }
 
@@ -77,16 +93,42 @@ function DesktopUpdates({ children }: { children: ReactNode }) {
     }
   }
 
+  async function install(version: string) {
+    if (installing.current) return
+    installing.current = true
+    setStartingVersion(version)
+    setInstallErrorVersion(null)
+    setChangedVersion(null)
+    setManualVersion(version)
+    try {
+      receive(await installUpdate(version))
+      const latestVersion = latestSnapshot.current?.available?.version ?? null
+      if (latestVersion !== version) {
+        setManualVersion(latestVersion)
+        setChangedVersion(latestVersion)
+      }
+    } catch (error) {
+      console.error('Update installation failed:', error)
+      setInstallErrorVersion(version)
+    } finally {
+      installing.current = false
+      setStartingVersion(null)
+    }
+  }
+
   function close(version: string) {
     setManualVersion((current) => current === version ? null : current)
     setClosedVersion(version)
+    setChangedVersion(null)
     void dismissUpdate(version).then(receive).catch((error) => {
       console.error('Failed to dismiss update:', error)
     })
   }
 
+  const failedVersion = installation?.phase === 'failed' ? installation.version : null
   const open = available !== null && (
-    manualVersion === available.version || (snapshot?.prompt && closedVersion !== available.version)
+    progress !== null || manualVersion === available.version ||
+    ((snapshot?.prompt || failedVersion === available.version) && closedVersion !== available.version)
   )
 
   return (
@@ -103,6 +145,10 @@ function DesktopUpdates({ children }: { children: ReactNode }) {
             key={available.version}
             release={available}
             open={Boolean(open)}
+            progress={progress}
+            installError={installErrorVersion === available.version || failedVersion === available.version}
+            versionChanged={changedVersion === available.version}
+            onInstall={() => void install(available.version)}
             onClose={() => close(available.version)}
           />
         </Suspense>
