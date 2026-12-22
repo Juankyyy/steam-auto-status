@@ -10,20 +10,32 @@ use std::time::{Duration, Instant};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use tauri::{async_runtime, AppHandle, Emitter, Manager, State};
+use tauri_plugin_updater::UpdaterExt;
 
-use crate::{shell_log, show_notification, Core};
+use crate::{core, shell_log, show_notification, Core};
 
 const LATEST_RELEASE: &str =
     "https://api.github.com/repos/Juankyyy/steam-auto-status/releases/latest";
+const RELEASE_DOWNLOAD: &str = "https://github.com/Juankyyy/steam-auto-status/releases/download";
 const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(180);
 const MAX_RESPONSE_BYTES: usize = 512 * 1024;
+const SUPPORTS_INSTALLATION: bool =
+    cfg!(all(windows, target_arch = "x86_64", not(debug_assertions)));
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Release {
     version: Version,
     title: String,
     notes: String,
+    #[serde(default)]
+    can_install: bool,
+}
+
+fn installer_name(version: &Version) -> String {
+    format!("steam-auto-status_{version}_x64-setup.exe")
 }
 
 #[derive(Deserialize)]
@@ -56,12 +68,12 @@ impl GitHubRelease {
         if !version.pre.is_empty() || !version.build.is_empty() || version <= *installed {
             return Ok(None);
         }
-        let installer = format!("steam-auto-status_{version}_x64-setup.exe");
-        if !self
-            .assets
-            .iter()
-            .any(|asset| asset.name == installer && asset.state == "uploaded")
-        {
+        let uploaded = |name: &str| {
+            self.assets
+                .iter()
+                .any(|asset| asset.name == name && asset.state == "uploaded")
+        };
+        if !uploaded(&installer_name(&version)) {
             return Err(format!(
                 "Release v{version} does not have a Windows installer yet"
             ));
@@ -70,6 +82,7 @@ impl GitHubRelease {
             version,
             title: self.name.unwrap_or_default(),
             notes: self.body.unwrap_or_default(),
+            can_install: SUPPORTS_INSTALLATION && uploaded("latest.json"),
         }))
     }
 }
@@ -124,6 +137,9 @@ impl Cache {
         }) {
             cache.available = None;
         }
+        if let Some(release) = &mut cache.available {
+            release.can_install &= SUPPORTS_INSTALLATION;
+        }
         Ok(cache)
     }
 
@@ -146,6 +162,24 @@ pub struct UpdateSnapshot {
     available: Option<Release>,
     prompt: bool,
     revision: u64,
+    installation: Option<Installation>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Installation {
+    version: Version,
+    phase: InstallPhase,
+    percent: Option<u8>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum InstallPhase {
+    Checking,
+    Downloading,
+    Installing,
+    Failed,
 }
 
 #[derive(Default)]
@@ -155,6 +189,7 @@ struct UpdateState {
     prompt: bool,
     revision: u64,
     dirty: bool,
+    installation: Option<Installation>,
 }
 
 impl UpdateState {
@@ -163,6 +198,7 @@ impl UpdateState {
             available: self.cache.available.clone(),
             prompt: self.prompt,
             revision: self.revision,
+            installation: self.installation.clone(),
         }
     }
 
@@ -240,6 +276,7 @@ pub struct UpdateService {
     cache_path: Option<PathBuf>,
     state: Mutex<UpdateState>,
     check: async_runtime::Mutex<Option<CompletedCheck>>,
+    install: async_runtime::Mutex<()>,
 }
 
 impl UpdateService {
@@ -270,6 +307,7 @@ impl UpdateService {
                 ..UpdateState::default()
             }),
             check: async_runtime::Mutex::new(None),
+            install: async_runtime::Mutex::new(()),
         }
     }
 
@@ -363,6 +401,85 @@ impl UpdateService {
         }
         Ok(self.state.lock().unwrap().snapshot())
     }
+
+    fn set_installation(
+        &self,
+        app: &AppHandle,
+        installation: Option<Installation>,
+    ) -> UpdateSnapshot {
+        let (snapshot, changed) = {
+            let mut state = self.state.lock().unwrap();
+            let changed = state.installation != installation;
+            if changed {
+                state.installation = installation;
+                state.revision += 1;
+            }
+            (state.snapshot(), changed)
+        };
+        if changed {
+            Self::publish(app, &snapshot);
+        }
+        snapshot
+    }
+
+    async fn install_confirmed(
+        &self,
+        app: &AppHandle,
+        version: &Version,
+        set_phase: impl Fn(InstallPhase, Option<u8>),
+    ) -> Result<(), String> {
+        let confirmed = |snapshot: &UpdateSnapshot| {
+            snapshot
+                .available
+                .as_ref()
+                .is_some_and(|release| &release.version == version && release.can_install)
+        };
+        if !confirmed(&self.check(app).await?) {
+            return Ok(());
+        }
+
+        let updater = app
+            .updater_builder()
+            .timeout(DOWNLOAD_TIMEOUT)
+            .build()
+            .map_err(|error| error.to_string())?;
+        let update = tokio::time::timeout(REQUEST_TIMEOUT, updater.check())
+            .await
+            .map_err(|_| "Update manifest request timed out")?
+            .map_err(|error| error.to_string())?;
+        let expected_url = format!("{RELEASE_DOWNLOAD}/v{version}/{}", installer_name(version));
+        let Some(update) = update.filter(|update| {
+            update.version == version.to_string() && update.download_url.as_str() == expected_url
+        }) else {
+            return if confirmed(&self.check(app).await?) {
+                Err("Update manifest does not match the confirmed release".into())
+            } else {
+                Ok(())
+            };
+        };
+
+        set_phase(InstallPhase::Downloading, None);
+        let mut received = 0_u64;
+        let bytes = update
+            .download(
+                |chunk, total| {
+                    received = received.saturating_add(chunk as u64);
+                    let percent = total
+                        .filter(|total| *total != 0)
+                        .map(|total| (received.saturating_mul(100) / total).min(100) as u8);
+                    set_phase(InstallPhase::Downloading, percent);
+                },
+                || {},
+            )
+            .await
+            .map_err(|error| error.to_string())?;
+
+        if !confirmed(&self.check(app).await?) {
+            return Ok(());
+        }
+        set_phase(InstallPhase::Installing, None);
+        core::exit_for_update(|| update.install(bytes)).map_err(|error| error.to_string())
+    }
 }
 
 #[tauri::command]
@@ -373,6 +490,35 @@ pub fn get_update_state(updates: State<'_, UpdateService>) -> UpdateSnapshot {
 #[tauri::command]
 pub async fn check_for_updates(app: AppHandle) -> Result<UpdateSnapshot, String> {
     app.state::<UpdateService>().check(&app).await
+}
+
+#[tauri::command]
+pub async fn install_update(app: AppHandle, version: Version) -> Result<UpdateSnapshot, String> {
+    let updates = app.state::<UpdateService>();
+    let _install = updates
+        .install
+        .try_lock()
+        .map_err(|_| "An update installation is already running")?;
+    let set_phase = |phase, percent| {
+        updates.set_installation(
+            &app,
+            Some(Installation {
+                version: version.clone(),
+                phase,
+                percent,
+            }),
+        );
+    };
+    set_phase(InstallPhase::Checking, None);
+    if let Err(error) = updates.install_confirmed(&app, &version, set_phase).await {
+        shell_log(
+            &app,
+            format!("Could not install update v{version}: {error}"),
+        );
+        set_phase(InstallPhase::Failed, None);
+        return Ok(updates.state.lock().unwrap().snapshot());
+    }
+    Ok(updates.set_installation(&app, None))
 }
 
 #[tauri::command]
@@ -445,6 +591,43 @@ mod tests {
         let mut candidate = release("v0.7.0");
         candidate.assets.clear();
         assert!(candidate.available(&installed).is_err());
+    }
+
+    #[test]
+    fn unsigned_and_incomplete_releases_remain_available_for_manual_download() {
+        let installed = Version::new(0, 6, 2);
+        let mut candidate = release("v0.7.0");
+        assert!(
+            !release("v0.7.0")
+                .available(&installed)
+                .unwrap()
+                .unwrap()
+                .can_install
+        );
+        candidate.assets.push(GitHubAsset {
+            name: "latest.json".into(),
+            state: "starter".into(),
+        });
+        assert!(
+            !candidate
+                .available(&installed)
+                .unwrap()
+                .unwrap()
+                .can_install
+        );
+        let mut candidate = release("v0.7.0");
+        candidate.assets.push(GitHubAsset {
+            name: "latest.json".into(),
+            state: "uploaded".into(),
+        });
+        assert_eq!(
+            candidate
+                .available(&installed)
+                .unwrap()
+                .unwrap()
+                .can_install,
+            SUPPORTS_INSTALLATION
+        );
     }
 
     #[test]

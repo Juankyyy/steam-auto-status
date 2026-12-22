@@ -919,6 +919,7 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             get_cached_state,
             get_steam_profile,
@@ -934,6 +935,7 @@ fn main() {
             updates::get_update_state,
             updates::check_for_updates,
             updates::dismiss_update,
+            updates::install_update,
             quit_app
         ])
         .setup(|app| {

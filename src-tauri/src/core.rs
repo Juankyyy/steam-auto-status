@@ -7,7 +7,6 @@
 //! no sidecar process anymore.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
@@ -22,14 +21,25 @@ use crate::schedule;
 use crate::steam::{self, Persona};
 
 /// Set when the user quits; the timer threads stop and the app is allowed to exit.
-static QUITTING: AtomicBool = AtomicBool::new(false);
+static QUITTING: Mutex<bool> = Mutex::new(false);
 
 pub fn request_quit() {
-    QUITTING.store(true, Ordering::SeqCst);
+    *QUITTING.lock().unwrap() = true;
 }
 
 pub fn is_quitting() -> bool {
-    QUITTING.load(Ordering::SeqCst)
+    *QUITTING.lock().unwrap()
+}
+
+pub fn exit_for_update<T>(install: impl FnOnce() -> T) -> T {
+    let mut quitting = QUITTING.lock().unwrap();
+    let previous = *quitting;
+    *quitting = true;
+    // On Windows, Tauri exits on successful handoff. If launching NSIS fails, restore
+    // the flag before releasing the timer threads so the running app stays usable.
+    let result = install();
+    *quitting = previous;
+    result
 }
 
 /// Event channel preserved from the sidecar era (the UI already listens to it).
