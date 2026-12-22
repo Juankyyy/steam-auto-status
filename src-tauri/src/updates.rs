@@ -446,7 +446,7 @@ impl UpdateService {
 
         let updater = app
             .updater_builder()
-            .timeout(DOWNLOAD_TIMEOUT)
+            .timeout(REQUEST_TIMEOUT)
             .build()
             .map_err(|error| error.to_string())?;
         let update = tokio::time::timeout(REQUEST_TIMEOUT, updater.check())
@@ -454,7 +454,7 @@ impl UpdateService {
             .map_err(|_| "Update manifest request timed out")?
             .map_err(|error| error.to_string())?;
         let expected_url = format!("{RELEASE_DOWNLOAD}/v{version}/{}", installer_name(version));
-        let Some(update) = update.filter(|update| {
+        let Some(mut update) = update.filter(|update| {
             update.version == version.to_string() && update.download_url.as_str() == expected_url
         }) else {
             return if confirmed(&self.check(app).await?) {
@@ -464,6 +464,7 @@ impl UpdateService {
             };
         };
 
+        update.timeout = Some(DOWNLOAD_TIMEOUT);
         set_phase(InstallPhase::Downloading, None);
         let mut received = 0_u64;
         let bytes = update

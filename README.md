@@ -83,9 +83,11 @@ status. No second session, no credentials, and nothing to remember before work o
   The tray icon doubles as a status light: green online, grey invisible/closed.
 - **Spanish and English**: Switch language at runtime; the panel, tray menu, tooltip and
   notifications follow the same setting. On first run it matches your Windows language.
+- **In-app updates**: Install a signed stable update and restart from the update dialog.
+  Your installation folder, settings, logs, shortcuts and Windows startup settings are kept.
 - **Local by default**: Settings and logs live in one folder under `Documents` (configurable
   from the panel). The Space Grotesk interface font is bundled, with its SIL OFL 1.1 license
-  available offline in **Settings › About**. The app only talks to the local Steam client.
+  available offline in **Settings › About**. Presence commands only go to the local Steam client.
 
 ## 🚀 Getting started
 
@@ -111,6 +113,16 @@ The app lives in the tray and switches your presence on schedule. Open the panel
 to adjust each schedule's days and hours, mark a schedule as all day, pause or resume
 automation, or change notifications.
 
+### 4. Keep the app up to date
+
+Open **Settings › About › Check for updates** and choose **Install and restart**. Windows
+shows installation progress, then Steam Auto Status reopens automatically. If it fails, you
+can retry or choose **Download installer**.
+
+If your installed version does not yet have **Install and restart**, download the latest
+installer and run it over your current installation. Choose **Do not uninstall** when asked.
+After this one-time manual upgrade, use the in-app updater for later stable releases.
+
 ## ⚙️ How it works
 
 Steam has no native schedule for presence, but its client understands local `steam://`
@@ -135,7 +147,8 @@ seconds to fight manual changes.
 
 - Your settings and logs live **locally** in `Documents\steam-auto-status\`; the folder is
   configurable from **Settings › Data & logs**.
-- The app stores **no credentials and no token** and needs no network connection.
+- The app stores **no credentials and no token**. Scheduling works offline; checking for
+  and downloading updates uses GitHub.
 - If you used an older version, it may have left `auth.json`, `profile.json` and
   `steam-data/` behind. This version never reads them; you can delete them from
   **Settings › Steam client**. Deleting the files does not invalidate the old token, so
@@ -231,11 +244,10 @@ or minimized, or a later scheduled check finds an update, the dialog waits until
 or restore the window. You can reopen the details or **Check for updates** in
 **Settings › About**.
 
-**Download installer** opens the download in your browser. You can also get it from the
-[latest release](https://github.com/Juankyyy/steam-auto-status/releases/latest). Run the new
-installer over your current version to keep your config and logs. If you come from a version
-that stored a Steam token, delete the old session files from **Settings › Steam client** and
-revoke the token in Steam (Manage Steam devices).
+Use **Install and restart** when offered. **Download installer** is the browser fallback,
+also available from the [latest release](https://github.com/Juankyyy/steam-auto-status/releases/latest).
+For the one-time upgrade from a version without in-app installation, run the installer over
+your current version and select **Do not uninstall**.
 
 </details>
 
@@ -279,7 +291,7 @@ run the app follows your Windows language.
 | `src-tauri/src/` | Rust core: schedule, config, logs, pause/force and Steam client control |
 | `ui/` | Interface (React + TypeScript + Tailwind + shadcn/ui) |
 | `assets/` | Visual identity and the screenshot used in this README |
-| `scripts/` | Build helpers: version bump and installer rename |
+| `scripts/` | Build helpers: version bump, installer rename and updater manifest |
 
 Requirements: Node.js 22 or newer (UI tooling only) and Rust (rustup) + MSVC Build Tools.
 
@@ -298,7 +310,14 @@ The build renames the installer to `steam-auto-status_X.Y.Z_x64-setup.exe`. The 
 Windows 10/11). It bundles no Node runtime or extra resources.
 
 **Releases:** push a `vX.Y.Z` tag from `main`. GitHub Actions builds everything on Windows
-and publishes the release with the installer attached.
+and publishes the stable installer with its Tauri signature and `latest.json`. Local
+`npm run build` does not require a signing key.
+
+**Updater smoke test:** with two test builds on Windows, install the lower version in a
+custom folder and update it from the dialog. Check that the app restarts with the same
+settings, logs, shortcuts and Windows startup state. Try a broken download and an invalid
+signature and confirm you can still use the installed version. See
+[SPEC.md §7](SPEC.md#7-cómo-verificar-que-funciona) for the full checklist.
 
 Design decisions and internals are documented in [SPEC.md](SPEC.md) (Spanish), and
 [AGENTS.md](AGENTS.md) covers the working conventions.

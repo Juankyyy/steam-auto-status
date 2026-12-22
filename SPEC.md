@@ -249,6 +249,14 @@ mantiene la ventana de lunes a viernes y añade el fin de semana sin tocar el pr
   del interruptor de notificaciones de presencia. Guarda la release conocida y el
   historial de avisos y descartes en `updates.json` en los datos locales de Tauri, fuera
   de la carpeta de configuración de horarios.
+  Cuando una release incluye `latest.json`, una build de distribución Windows x64 puede
+  instalarla con el plugin oficial de Tauri, invocado desde Rust solo tras confirmarla.
+  El shell comprueba la última release estable, coteja la versión y URL del manifiesto
+  con las del instalador confirmado y verifica su firma ligada a esa versión con la clave
+  pública incorporada en `tauri.conf.json`. Vuelve a comprobar la release estable antes
+  de instalar. Si cambió, el usuario debe confirmar la nueva versión. Solo se ejecuta
+  una instalación a la vez. La descarga tiene un límite de tres minutos; un error de
+  consulta, descarga, firma o lanzamiento deja la app disponible para reintentar.
 - Resuelve la carpeta de Documentos del usuario (`BaseDirectory::Document`) y se la pasa al
   `Core` al construirlo; ya no hay argumentos de proceso para un sidecar.
 - **Perfil local** (`get_steam_profile`, fuera del contrato del núcleo): comprueba que el
@@ -373,10 +381,14 @@ está minimizada o cerrada al terminar la búsqueda, se muestra al abrirla o res
 Las búsquedas periódicas dejan el diálogo pendiente hasta la siguiente apertura o
 restauración. Se muestra sobre cualquier módulo, con el número
 de versión instalado y el nuevo, notas desplazables en el idioma de publicación y acciones
-para cerrar, abrir la release o descargar el instalador en el navegador. Cerrar el diálogo
+para cerrar, abrir la release o descargar el instalador en el navegador. Si la release
+admite actualización desde la app, **Instalar y reiniciar** comprueba y descarga el
+instalador mostrando el progreso, y vuelve a abrir la app al terminar. Si falla, el
+diálogo ofrece reintentar o descargar el instalador manualmente. Cerrar el diálogo
 descarta el aviso automático de esa versión. La UI usa Dialog de shadcn (Base UI) y recibe
 el estado del shell por `get_update_state` y `update-state`; la búsqueda y el descarte usan
-`check_for_updates` y `dismiss_update`, fuera del contrato de presencia.
+`check_for_updates` y `dismiss_update`; `install_update` recibe la versión confirmada.
+Estos comandos van fuera del contrato de presencia.
 
 Los controles de configuración que antes vivían en el panel se han movido aquí; el panel
 conserva el resumen de los horarios dentro de la tarjeta de estado y el interruptor para
@@ -525,16 +537,24 @@ pasada al cargar se limpia al arrancar.
    `bundle.resources`. Tamaño medido: **~3 MiB**; ejecutable de **~12,6 MiB** más
    desinstalador/atajos, sin contar WebView2, que es del sistema. Sin firma de
   código → Windows SmartScreen avisará en la primera ejecución ("Editor desconocido" → Más
-   información → Ejecutar de todas formas). La app detecta actualizaciones y abre el enlace
-   oficial del instalador en el navegador; la instalación sigue siendo manual (reinstalar;
-   los datos de `Documents` se conservan).
+   información → Ejecutar de todas formas). La firma de actualización de Tauri verifica el
+   instalador descargado desde la app y es independiente de la firma de código de Windows.
+   NSIS en modo pasivo de actualización usa la instalación existente, conserva la ruta,
+   atajos y los datos de `Documents`, y vuelve a arrancar la app. Se conserva la entrada
+   de inicio con Windows y su estado en el Administrador de tareas. La primera versión
+   que incluye el updater se instala manualmente: en el instalador, elegir **No
+   desinstalar** para actualizar sobre la anterior. La descarga manual sigue disponible.
 - **WebView2**: ya viene preinstalado en Windows 10/11 (runtime de Edge); el instalador
   solo descarga el bootstrapper si faltara.
 - **Releases**: tag `vX.Y.Z` → workflow `.github/workflows/release.yml` (GitHub Actions)
-  compila en `windows-latest` y publica la release con el instalador adjunto
-  (`steam-auto-status_X.Y.Z_x64-setup.exe`). La versión se inyecta desde el tag con
-  `scripts/set-version.mjs` y `scripts/rename-installer.mjs` deja el nombre del artefacto
-  en ese formato (el tag es la fuente de verdad).
+  compila en `windows-latest` e inyecta la versión del tag con `scripts/set-version.mjs`.
+  Firma el instalador estable oficial (`steam-auto-status_X.Y.Z_x64-setup.exe`) después de
+  renombrarlo. El workflow adjunta el ejecutable, su `.sig` y `latest.json` a un borrador,
+  comprueba los digests subidos y solo entonces publica. Las prereleases conservan la
+  descarga manual y quedan fuera del canal estable. `npm run build` y el disparo manual
+  del workflow generan un instalador de comprobación sin necesitar la clave de producción.
+  La clave privada vive fuera del repositorio, con copia de respaldo; Actions recibe
+  `TAURI_SIGNING_PRIVATE_KEY` y `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` como secretos.
 
 ### 4.8 Presupuesto de recursos
 
@@ -689,6 +709,22 @@ con Invisible. Paleta: `#132337` (fondo), `#64C4FD`, `#4DD4A0`, `#6C819E`.
     Buscar manualmente y comprobar que el diálogo vuelve a abrirse y que la descarga
     apunta al instalador de esa versión. Sin conexión, la consulta debe informar del
     error y conservar la actualización conocida.
+14. Probar dos instaladores Windows x64 compatibles con versiones crecientes en una
+    instalación de prueba. Antes de actualizar, usar una ruta de instalación personalizada
+    y guardar un horario identificable. Desde **Instalar y reiniciar**, comprobar que NSIS
+    no pregunta si se quiere desinstalar, que arranca la nueva versión automáticamente y
+    que se mantienen ruta, atajos, horarios, configuración y registros. Repetir con inicio
+    con Windows activo y con la entrada deshabilitada en el Administrador de tareas.
+    Cortar la descarga o servir una firma inválida desde un canal de prueba con su propia
+    clave: la versión anterior debe seguir utilizable y el diálogo debe ofrecer reintento
+    y descarga manual. Una release distinta a la confirmada debe volver a pedir
+    confirmación. No publicar un tag de producción solo para probar.
+    Para montar la prueba, usar una copia aislada con identificador, nombre y datos
+    distintos. Configurar una clave de prueba y redirigir la detección de releases, la
+    URL validada del instalador y el endpoint de Tauri al mismo servidor de pruebas.
+    Compilar las dos versiones con `npm run set:version -- X.Y.Z` y `npm run build`;
+    firmar el instalador superior con `npm run tauri -- signer sign --app-version X.Y.Z <instalador>` y servir
+    su firma en `latest.json` junto con su URL de pruebas.
 
 ## 8. Entorno
 
